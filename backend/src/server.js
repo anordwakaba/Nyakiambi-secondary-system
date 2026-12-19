@@ -3,20 +3,236 @@ const app=express();app.use(helmet());app.use(cors({origin:(process.env.FRONTEND
 const wrap=f=>(req,res,next)=>Promise.resolve(f(req,res,next)).catch(next),clean=(v,n=200)=>typeof v==='string'?v.trim().slice(0,n):'',C=['Form 4','Grade 11','Grade 10'],S=['North','South'];
 const subjects={'8-4-4':['Mathematics','English','Kiswahili','Biology','Chemistry','Physics','History','Geography','CRE','Business Studies','Agriculture','Computer Studies'],'CBC':['Mathematics','English','Kiswahili','Integrated Science','Social Studies','Pre-Technical Studies','Agriculture','Creative Arts','Religious Education','Life Skills']};
 app.get('/health',(q,s)=>s.json({ok:true}));app.post('/api/auth/login',wrap(async(req,res)=>{const email=clean(req.body.email,254).toLowerCase(),r=await query('SELECT * FROM staff WHERE email=$1',[email]),u=r.rows[0];if(!u||!u.is_active||!await verifyPassword(String(req.body.password||''),u.password_hash))return res.status(401).json({error:'Email or password is incorrect.'});res.json({token:signToken(u),user:{id:u.id,email:u.email,fullName:u.full_name,role:u.role}})}));
+app.post('/api/auth/accept-invitation',wrap(async(q,s)=>{const token=clean(q.body.token,200),name=clean(q.body.fullName),pw=String(q.body.password||'');if(!token||!name||pw.length<12)return s.status(400).json({error:'Token, full name and 12+ character password required'});const hash=crypto.createHash('sha256').update(token).digest('hex'),r=await query('SELECT * FROM staff_invitations WHERE token_hash=$1 AND used_at IS NULL AND expires_at>NOW()',[hash]);if(!r.rowCount)return s.status(400).json({error:'Invitation invalid or expired'});const i=r.rows[0],client=await pool.connect();try{await client.query('BEGIN');const u=(await client.query('INSERT INTO staff(full_name,email,password_hash,role) VALUES($1,$2,$3,$4) RETURNING *',[name,i.email,await hashPassword(pw),i.role])).rows[0];await client.query('UPDATE staff_invitations SET used_at=NOW() WHERE id=$1',[i.id]);await client.query('COMMIT');s.status(201).json({token:signToken(u),user:{id:u.id,email:u.email,fullName:u.full_name,role:u.role}})}catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}}));
 app.use('/api',authenticate);app.get('/api/me',(q,s)=>s.json({id:q.user.id,email:q.user.email,fullName:q.user.full_name,role:q.user.role}));
 app.get('/api/students',wrap(async(q,s)=>s.json({items:(await query('SELECT * FROM students ORDER BY class_name,stream,full_name')).rows})));
 app.post('/api/students',allow('super_admin','principal','deputy_principal'),wrap(async(q,s)=>{const b=q.body||{},v=[clean(b.name),clean(b.admission,40).toUpperCase(),clean(b.className),clean(b.stream),Number(b.feeBalance||0),Number(b.yearEntered),Number(b.yearToFinish),clean(b.parentPhone,30),b.curriculum];if(!v[0]||!v[1]||!C.includes(v[2])||!S.includes(v[3])||!v[7]||!['CBC','8-4-4'].includes(v[8])||!Number.isInteger(v[5])||!Number.isInteger(v[6])||v[6]<v[5]||!Number.isFinite(v[4])||v[4]<0)return s.status(400).json({error:'Check all student fields.'});const r=await query('INSERT INTO students(full_name,admission_no,class_name,stream,fee_balance,year_entered,year_to_finish,parent_phone,curriculum) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',v);s.status(201).json(r.rows[0])}));
 app.put('/api/students/:id',allow('super_admin','principal','deputy_principal'),wrap(async(q,s)=>{const b=q.body||{},v=[clean(b.name),clean(b.admission,40).toUpperCase(),clean(b.className),clean(b.stream),Number(b.feeBalance),Number(b.yearEntered),Number(b.yearToFinish),clean(b.parentPhone),b.curriculum,q.params.id];const r=await query('UPDATE students SET full_name=$1,admission_no=$2,class_name=$3,stream=$4,fee_balance=$5,year_entered=$6,year_to_finish=$7,parent_phone=$8,curriculum=$9 WHERE id=$10 RETURNING *',v);if(!r.rowCount)return s.status(404).json({error:'Student not found'});s.json(r.rows[0])}));
 app.delete('/api/students/:id',allow('super_admin','principal'),wrap(async(q,s)=>{const r=await query('DELETE FROM students WHERE id=$1',[q.params.id]);s.json({ok:!!r.rowCount})}));
-app.get('/api/subjects',(q,s)=>s.json(subjects));app.get('/api/marks',wrap(async(q,s)=>s.json({items:(await query('SELECT m.*,st.full_name AS student_name,st.admission_no,st.class_name,st.stream FROM marks m JOIN students st ON st.id=m.student_id ORDER BY academic_year DESC')).rows})));
-app.post('/api/marks',allow('super_admin','principal','deputy_principal','teacher'),wrap(async(q,s)=>{const b=q.body||{},score=Number(b.score),year=Number(b.year),sub=clean(b.subject);if(!b.studentId||!clean(b.examName)||!Number.isInteger(year)||!['Term 1','Term 2','Term 3'].includes(b.term)||!subjects[b.curriculum]?.includes(sub)||!Number.isFinite(score)||score<0||score>100)return s.status(400).json({error:'Invalid exam details or score'});const st=await query('SELECT curriculum FROM students WHERE id=$1',[b.studentId]);if(!st.rowCount||st.rows[0].curriculum!==b.curriculum)return s.status(400).json({error:'Student missing or curriculum mismatch'});const r=await query('INSERT INTO marks(student_id,exam_name,academic_year,term,curriculum,subject,score,teacher_comment,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',[b.studentId,clean(b.examName),year,b.term,b.curriculum,sub,score,clean(b.teacherComment,500),q.user.id]);s.status(201).json(r.rows[0])}));
+
+app.get('/api/subjects',(q,s)=>s.json(subjects));
+
+app.get('/api/marks',wrap(async(q,s)=>{
+  const r=await query(`
+    SELECT m.*,st.full_name AS student_name,st.admission_no,
+           st.class_name,st.stream
+    FROM marks m
+    JOIN students st ON st.id=m.student_id
+    WHERE ($1 <> 'teacher' OR m.created_by=$2)
+    ORDER BY m.academic_year DESC,m.created_at DESC
+  `,[q.user.role,q.user.id]);
+  s.json({items:r.rows});
+}));
+
+// Only teachers may submit new marks.
+app.post('/api/marks',allow('teacher'),wrap(async(q,s)=>{
+  const b=q.body||{};
+  const score=Number(b.score);
+  const year=Number(b.year);
+  const sub=clean(b.subject);
+
+  if(!b.studentId||!clean(b.examName)||!Number.isInteger(year)||
+     !['Term 1','Term 2','Term 3'].includes(b.term)||
+     !subjects[b.curriculum]?.includes(sub)||
+     !Number.isFinite(score)||score<0||score>100){
+    return s.status(400).json({error:'Invalid exam details or score'});
+  }
+
+  const st=await query(
+    'SELECT curriculum FROM students WHERE id=$1',
+    [b.studentId]
+  );
+
+  if(!st.rowCount||st.rows[0].curriculum!==b.curriculum){
+    return s.status(400).json({
+      error:'Student missing or curriculum mismatch'
+    });
+  }
+
+  const r=await query(`
+    INSERT INTO marks(
+      student_id,exam_name,academic_year,term,curriculum,
+      subject,score,teacher_comment,created_by,workflow_status
+    )
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'submitted')
+    RETURNING *
+  `,[
+    b.studentId,clean(b.examName),year,b.term,b.curriculum,
+    sub,score,clean(b.teacherComment,500),q.user.id
+  ]);
+
+  s.status(201).json(r.rows[0]);
+}));
+
+// HOD reviews marks submitted by teachers.
+app.patch('/api/marks/:id/hod-review',allow('hod'),wrap(async(q,s)=>{
+  const r=await query(`
+    UPDATE marks
+    SET workflow_status='hod_reviewed',
+        hod_reviewed_by=$1,
+        hod_reviewed_at=NOW(),
+        updated_at=NOW()
+    WHERE id=$2 AND workflow_status='submitted'
+    RETURNING *
+  `,[q.user.id,q.params.id]);
+
+  if(!r.rowCount){
+    return s.status(409).json({
+      error:'Mark not found or not awaiting HOD review.'
+    });
+  }
+
+  s.json(r.rows[0]);
+}));
+
+// Deputy Principal verifies marks after HOD review.
+app.patch('/api/marks/:id/deputy-verify',
+  allow('deputy_principal'),wrap(async(q,s)=>{
+    const r=await query(`
+      UPDATE marks
+      SET workflow_status='deputy_verified',
+          deputy_verified_by=$1,
+          deputy_verified_at=NOW(),
+          updated_at=NOW()
+      WHERE id=$2 AND workflow_status='hod_reviewed'
+      RETURNING *
+    `,[q.user.id,q.params.id]);
+
+    if(!r.rowCount){
+      return s.status(409).json({
+        error:'Mark not found or not awaiting Deputy Principal verification.'
+      });
+    }
+
+    s.json(r.rows[0]);
+  })
+);
+
+// Principal publishes verified marks as official results.
+app.patch('/api/marks/:id/publish',allow('principal'),wrap(async(q,s)=>{
+  const r=await query(`
+    UPDATE marks
+    SET workflow_status='published',
+        approved_by=$1,
+        approved_at=NOW(),
+        updated_at=NOW()
+    WHERE id=$2 AND workflow_status='deputy_verified'
+    RETURNING *
+  `,[q.user.id,q.params.id]);
+
+  if(!r.rowCount){
+    return s.status(409).json({
+      error:'Mark not found or not awaiting Principal publication.'
+    });
+  }
+
+  s.json(r.rows[0]);
+}));
+
+// Return a mark to the teacher from the current review stage.
+app.patch('/api/marks/:id/return',
+  allow('hod','deputy_principal','principal'),wrap(async(q,s)=>{
+    const note=clean(q.body?.reviewNote,1000);
+
+    if(note.length<5){
+      return s.status(400).json({
+        error:'Please provide a correction note of at least 5 characters.'
+      });
+    }
+
+    const expectedStatus={
+      hod:'submitted',
+      deputy_principal:'hod_reviewed',
+      principal:'deputy_verified'
+    }[q.user.role];
+
+    const r=await query(`
+      UPDATE marks
+      SET workflow_status='returned',
+          review_note=$1,
+          updated_at=NOW()
+      WHERE id=$2 AND workflow_status=$3
+      RETURNING *
+    `,[note,q.params.id,expectedStatus]);
+
+    if(!r.rowCount){
+      return s.status(409).json({
+        error:'Mark not found or not at your review stage.'
+      });
+    }
+
+    s.json(r.rows[0]);
+  })
+);
+
+// Original teacher can correct and resubmit a returned mark.
+app.patch('/api/marks/:id/resubmit',allow('teacher'),wrap(async(q,s)=>{
+  const b=q.body||{};
+  const score=Number(b.score);
+  const year=Number(b.year);
+  const sub=clean(b.subject);
+
+  if(!b.studentId||!clean(b.examName)||!Number.isInteger(year)||
+     !['Term 1','Term 2','Term 3'].includes(b.term)||
+     !subjects[b.curriculum]?.includes(sub)||
+     !Number.isFinite(score)||score<0||score>100){
+    return s.status(400).json({error:'Invalid corrected exam details or score'});
+  }
+
+  const st=await query(
+    'SELECT curriculum FROM students WHERE id=$1',
+    [b.studentId]
+  );
+
+  if(!st.rowCount||st.rows[0].curriculum!==b.curriculum){
+    return s.status(400).json({
+      error:'Student missing or curriculum mismatch'
+    });
+  }
+
+  const r=await query(`
+    UPDATE marks
+    SET student_id=$1,
+        exam_name=$2,
+        academic_year=$3,
+        term=$4,
+        curriculum=$5,
+        subject=$6,
+        score=$7,
+        teacher_comment=$8,
+        workflow_status='submitted',
+        hod_reviewed_by=NULL,
+        hod_reviewed_at=NULL,
+        deputy_verified_by=NULL,
+        deputy_verified_at=NULL,
+        approved_by=NULL,
+        approved_at=NULL,
+        review_note='',
+        updated_at=NOW()
+    WHERE id=$9
+      AND created_by=$10
+      AND workflow_status='returned'
+    RETURNING *
+  `,[
+    b.studentId,clean(b.examName),year,b.term,b.curriculum,
+    sub,score,clean(b.teacherComment,500),q.params.id,q.user.id
+  ]);
+
+  if(!r.rowCount){
+    return s.status(409).json({
+      error:'Mark not found, not returned, or you are not its original teacher.'
+    });
+  }
+
+  s.json(r.rows[0]);
+}));
+
 app.get('/api/team',allow('super_admin'),wrap(async(q,s)=>s.json({items:(await query('SELECT id,full_name,email,role,is_active FROM staff ORDER BY id')).rows})));
-app.post('/api/team/invitations',allow('super_admin'),wrap(async(q,s)=>{const email=clean(q.body.email,254).toLowerCase(),role=clean(q.body.role);if(!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)||!ROLES.includes(role))return s.status(400).json({error:'Invalid email or role'});const token=crypto.randomBytes(32).toString('hex'),hash=crypto.createHash('sha256').update(token).digest('hex');await query("INSERT INTO staff_invitations(email,role,token_hash,expires_at,created_by) VALUES($1,$2,$3,NOW()+INTERVAL '7 days',$4)",[email,role,hash,q.user.id]);s.status(201).json({invitationToken:token,expiresInDays:7})}));
-app.post('/api/auth/accept-invitation',wrap(async(q,s)=>{const token=clean(q.body.token,200),name=clean(q.body.fullName),pw=String(q.body.password||'');if(!token||!name||pw.length<12)return s.status(400).json({error:'Token, full name and 12+ character password required'});const hash=crypto.createHash('sha256').update(token).digest('hex'),r=await query('SELECT * FROM staff_invitations WHERE token_hash=$1 AND used_at IS NULL AND expires_at>NOW()',[hash]);if(!r.rowCount)return s.status(400).json({error:'Invitation invalid or expired'});const i=r.rows[0],client=await pool.connect();try{await client.query('BEGIN');const u=(await client.query('INSERT INTO staff(full_name,email,password_hash,role) VALUES($1,$2,$3,$4) RETURNING *',[name,i.email,await hashPassword(pw),i.role])).rows[0];await client.query('UPDATE staff_invitations SET used_at=NOW() WHERE id=$1',[i.id]);await client.query('COMMIT');s.status(201).json({token:signToken(u),user:{id:u.id,email:u.email,fullName:u.full_name,role:u.role}})}catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}}));
+app.post('/api/team/invitations',allow('super_admin'),wrap(async(q,s)=>{const email=clean(q.body.email,254).toLowerCase(),role=clean(q.body.role);if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!ROLES.includes(role))return s.status(400).json({error:'Invalid email or role'});const token=crypto.randomBytes(32).toString('hex'),hash=crypto.createHash('sha256').update(token).digest('hex');await query("INSERT INTO staff_invitations(email,role,token_hash,expires_at,created_by) VALUES($1,$2,$3,NOW()+INTERVAL '7 days',$4)",[email,role,hash,q.user.id]);s.status(201).json({invitationToken:token,expiresInDays:7})}));
 app.patch('/api/team/:id/role',allow('super_admin'),wrap(async(q,s)=>{if(String(q.user.id)===q.params.id||!ROLES.includes(q.body.role))return s.status(400).json({error:'Invalid role change'});const r=await query('UPDATE staff SET role=$1 WHERE id=$2 RETURNING id,email,full_name,role,is_active',[q.body.role,q.params.id]);if(!r.rowCount)return s.status(404).json({error:'Staff not found'});s.json(r.rows[0])}));
 app.patch('/api/team/:id/status',allow('super_admin'),wrap(async(q,s)=>{if(String(q.user.id)===q.params.id)return s.status(400).json({error:'Cannot deactivate yourself'});const r=await query('UPDATE staff SET is_active=$1 WHERE id=$2 RETURNING id,email,full_name,role,is_active',[!!q.body.active,q.params.id]);if(!r.rowCount)return s.status(404).json({error:'Staff not found'});s.json(r.rows[0])}));
 app.get('/api/certificates',leadership,wrap(async(q,s)=>s.json({items:(await query('SELECT c.*,st.full_name AS student_name,st.admission_no FROM certificates c JOIN students st ON st.id=c.student_id ORDER BY issue_date DESC')).rows})));
-app.post('/api/certificates',leadership,wrap(async(q,s)=>{const b=q.body||{};if(!b.studentId||!clean(b.certificateType)||!clean(b.certificateNumber)||!/^\\d{4}-\\d{2}-\\d{2}$/.test(b.issueDate)||!Number.isInteger(Number(b.academicYear)))return s.status(400).json({error:'Complete certificate fields'});const r=await query('INSERT INTO certificates(student_id,certificate_type,certificate_number,issue_date,academic_year,remarks) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[b.studentId,clean(b.certificateType),clean(b.certificateNumber).toUpperCase(),b.issueDate,Number(b.academicYear),clean(b.remarks)]);s.status(201).json(r.rows[0])}));
+app.post('/api/certificates',leadership,wrap(async(q,s)=>{const b=q.body||{};if(!b.studentId||!clean(b.certificateType)||!clean(b.certificateNumber)||!/^\d{4}-\d{2}-\d{2}$/.test(b.issueDate)||!Number.isInteger(Number(b.academicYear)))return s.status(400).json({error:'Complete certificate fields'});const r=await query('INSERT INTO certificates(student_id,certificate_type,certificate_number,issue_date,academic_year,remarks) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[b.studentId,clean(b.certificateType),clean(b.certificateNumber).toUpperCase(),b.issueDate,Number(b.academicYear),clean(b.remarks)]);s.status(201).json(r.rows[0])}));
 app.get('/api/payments',allow('super_admin','principal','accounts_officer'),wrap(async(q,s)=>s.json({items:(await query('SELECT p.*,st.full_name AS student_name,st.admission_no FROM payments p JOIN students st ON st.id=p.student_id ORDER BY paid_at DESC')).rows})));
 app.post('/api/payments',allow('super_admin','principal','accounts_officer'),wrap(async(q,s)=>{const id=Number(q.body.studentId),amt=Number(q.body.amount),method=clean(q.body.method);if(!id||!Number.isFinite(amt)||amt<=0||!method)return s.status(400).json({error:'Invalid payment'});const c=await pool.connect();try{await c.query('BEGIN');const st=await c.query('SELECT id FROM students WHERE id=$1 FOR UPDATE',[id]);if(!st.rowCount){await c.query('ROLLBACK');return s.status(404).json({error:'Student not found'})}const p=await c.query('INSERT INTO payments(student_id,amount,method,reference,received_by) VALUES($1,$2,$3,$4,$5) RETURNING *',[id,amt,method,clean(q.body.reference),q.user.id]);await c.query('UPDATE students SET fee_balance=GREATEST(0,fee_balance-$1) WHERE id=$2',[amt,id]);await c.query('COMMIT');s.status(201).json(p.rows[0])}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}}));
 app.use((e,q,s,n)=>{console.error(e);if(e.code==='23505')return s.status(409).json({error:'A record with this unique value already exists'});s.status(500).json({error:process.env.NODE_ENV==='production'?'Server error':e.message})});
