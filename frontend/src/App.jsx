@@ -2,16 +2,104 @@ import React,{useEffect,useMemo,useState}from'react';import{School,LayoutDashboa
 const API=(import.meta.env.VITE_API_BASE_URL||'http://localhost:4000').replace(/\/$/,''),CLASSES=['Form 4','Grade 11','Grade 10'],STREAMS=['North','South'],ROLES=['super_admin','principal','deputy_principal','hod','accounts_officer','teacher'],LABEL={super_admin:'Super Admin',principal:'Principal',deputy_principal:'Deputy Principal',accounts_officer:'Accounts Officer',hod:'Head of Department',teacher:'Teacher'},SUB={'8-4-4':['Mathematics','English','Kiswahili','Biology','Chemistry','Physics','History','Geography','CRE','Business Studies','Agriculture','Computer Studies'],CBC:['Mathematics','English','Kiswahili','Integrated Science','Social Studies','Pre-Technical Studies','Agriculture','Creative Arts','Religious Education','Life Skills']},money=n=>new Intl.NumberFormat('en-KE',{style:'currency',currency:'KES',maximumFractionDigits:0}).format(Number(n||0));
 function App(){
 const[token,setToken]=useState(localStorage.getItem('nyakiambi_token')||''),[user,setUser]=useState(null),[page,setPage]=useState('overview'),[students,setStudents]=useState([]),[marks,setMarks]=useState([]),[team,setTeam]=useState([]),[certs,setCerts]=useState([]),[payments,setPayments]=useState([]),[error,setError]=useState(''),[loading,setLoading]=useState(false),[q,setQ]=useState(''),[filter,setFilter]=useState('All'),[login,setLogin]=useState({email:'',password:''}),[student,setStudent]=useState({name:'',admission:'',className:'Form 4',stream:'North',feeBalance:0,yearEntered:new Date().getFullYear(),yearToFinish:new Date().getFullYear()+4,parentPhone:'',curriculum:'8-4-4'}),[mark,setMark]=useState({studentId:'',examName:'End Term Assessment',year:new Date().getFullYear(),term:'Term 1',curriculum:'8-4-4',subject:'Mathematics',score:0,teacherComment:''}),[invite,setInvite]=useState({email:'',role:'teacher'}),[inviteToken,setInviteToken]=useState(''),[cert,setCert]=useState({studentId:'',certificateType:'Leaving Certificate',certificateNumber:'',issueDate:new Date().toISOString().slice(0,10),academicYear:new Date().getFullYear(),remarks:''}),[payment,setPayment]=useState({studentId:'',amount:'',method:'Cash',reference:''}),[modal,setModal]=useState(''),[editingMark,setEditingMark]=useState(null),[reviewNote,setReviewNote]=useState('');
+const [invitation,setInvitation]=useState({
+  token:new URLSearchParams(window.location.search).get('invite')||'',
+  fullName:'',
+  password:'',
+  confirmPassword:''
+});
+const [showInvite,setShowInvite]=useState(
+  Boolean(new URLSearchParams(window.location.search).get('invite'))
+);
+
 async function api(path,opts={}){const r=await fetch(API+path,{...opts,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(opts.headers||{})}}),d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'Request failed');return d}
 async function load(){if(!token||!user)return;setLoading(true);setError('');try{const[s,m]=await Promise.all([api('/api/students'),api('/api/marks')]);setStudents(s.items);setMarks(m.items);if(['super_admin','principal','deputy_principal'].includes(user.role))setCerts((await api('/api/certificates')).items);if(['super_admin','principal','accounts_officer'].includes(user.role))setPayments((await api('/api/payments')).items);if(user.role==='super_admin')setTeam((await api('/api/team')).items)}catch(e){setError(e.message)}finally{setLoading(false)}}
 useEffect(()=>{if(token)api('/api/me').then(setUser).catch(()=>{localStorage.removeItem('nyakiambi_token');setToken('')})},[]);
 useEffect(()=>{if(user)load()},[user]);
 async function act(fn){setError('');try{await fn();await load()}catch(e){setError(e.message)}}
 async function signIn(e){e.preventDefault();try{const d=await fetch(API+'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(login)}).then(async r=>{let j=await r.json();if(!r.ok)throw Error(j.error);return j});localStorage.setItem('nyakiambi_token',d.token);setToken(d.token);setUser(d.user)}catch(e){setError(e.message)}}
+async function acceptInvitation(e){
+  e.preventDefault();
+  setError('');
+
+  if(invitation.password!==invitation.confirmPassword){
+    setError('Your passwords do not match.');
+    return;
+  }
+
+  try{
+    const response=await fetch(API+'/api/auth/accept-invitation',{
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({
+        token:invitation.token.trim(),
+        fullName:invitation.fullName.trim(),
+        password:invitation.password
+      })
+    });
+
+    const data=await response.json();
+    if(!response.ok)throw Error(data.error||'Invitation acceptance failed.');
+
+    localStorage.setItem('nyakiambi_token',data.token);
+    window.history.replaceState({},'',window.location.pathname);
+    setToken(data.token);
+    setUser(data.user);
+    setShowInvite(false);
+    setError('');
+  }catch(error){
+    setError(error.message);
+  }
+}
+
 function signOut(){localStorage.removeItem('nyakiambi_token');setToken('');setUser(null)}
 function printDoc(title,html){let w=window.open('','_blank');if(!w)return;w.document.write(`<html><head><title>${title}</title><style>body{font-family:Arial;padding:40px;color:#173d30}h1,h2{text-align:center}table{width:100%;border-collapse:collapse}td,th{border:1px solid #ccc;padding:9px;text-align:left}</style></head><body>${html}<script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close()}
 const manage=['super_admin','principal','deputy_principal'].includes(user?.role),accounts=['super_admin','principal','accounts_officer'].includes(user?.role),admin=user?.role==='super_admin',nav=[['overview','Overview',LayoutDashboard],['students','Students',GraduationCap],['population','Population',Users],['exams','Examinations',BookOpen],['performance','Performance',ChartNoAxesCombined],...(manage?[['certificates','Certificates',Award]]:[]),...(admin?[['team','Staff & roles',Shield]]:[]),...(accounts?[['accounts','Accounts',Wallet]]:[])],visible=useMemo(()=>students.filter(s=>(filter==='All'||s.class_name===filter)&&`${s.full_name} ${s.admission_no} ${s.parent_phone}`.toLowerCase().includes(q.toLowerCase())),[students,filter,q]),groups=CLASSES.map(c=>({name:c,items:students.filter(s=>s.class_name===c)})),studentOpts=students.map(s=><option key={s.id} value={s.id}>{s.full_name} · {s.admission_no}</option>);
-if(!token||!user)return <div className="login"><section className="hero"><div className="brand"><School/> NYAKIAMBI SECONDARY</div><small>THE SCHOOL OFFICE, REIMAGINED</small><h1>Run the school.<br/>Not the spreadsheets.</h1><p>One calm workspace for student records, class population, fees and academic performance.</p><footer>NYAKIAMBI SECONDARY SCHOOL · EST. FOR EXCELLENCE</footer></section><section className="loginform"><div className="loginbox"><small>WELCOME BACK</small><h2>Your school,<br/>at a glance.</h2><p>Sign in with your authorised school account.</p>{error&&<div className="error">{error}</div>}<form onSubmit={signIn}><input type="email" required placeholder="School email" value={login.email} onChange={e=>setLogin({...login,email:e.target.value})}/><input type="password" required placeholder="Password" value={login.password} onChange={e=>setLogin({...login,password:e.target.value})}/><button className="primary">Sign in to workspace ↗</button></form><small className="muted">Secure access for authorised school staff</small></div></section></div>;
+if(!token||!user)return <div className="login">
+<section className="hero">
+<div className="brand"><School/> NYAKIAMBI SECONDARY</div>
+<small>THE SCHOOL OFFICE, REIMAGINED</small>
+<h1>Run the school.<br/>Not the spreadsheets.</h1>
+<p>One calm workspace for student records, class population, fees and academic performance.</p>
+<footer>NYAKIAMBI SECONDARY SCHOOL · EST. FOR EXCELLENCE</footer>
+</section>
+<section className="loginform">
+<div className="loginbox">
+{showInvite ? <>
+<small>STAFF ACCOUNT SETUP</small>
+<h2>Accept your<br/>invitation.</h2>
+<p>Complete your account registration using the secure token supplied by your school administrator.</p>
+{error&&<div className="error">{error}</div>}
+<form onSubmit={acceptInvitation}>
+<input required placeholder="Invitation token" value={invitation.token}
+onChange={e=>setInvitation({...invitation,token:e.target.value})}/>
+<input required placeholder="Your full name" value={invitation.fullName}
+onChange={e=>setInvitation({...invitation,fullName:e.target.value})}/>
+<input required type="password" minLength="12" placeholder="Create password (12+ characters)" value={invitation.password}
+onChange={e=>setInvitation({...invitation,password:e.target.value})}/>
+<input required type="password" minLength="12" placeholder="Confirm password" value={invitation.confirmPassword}
+onChange={e=>setInvitation({...invitation,confirmPassword:e.target.value})}/>
+<button className="primary" type="submit">Complete account setup ↗</button>
+</form>
+<button type="button" onClick={()=>{setShowInvite(false);setError('')}}>Back to sign in</button>
+</> : <>
+<small>WELCOME BACK</small>
+<h2>Your school,<br/>at a glance.</h2>
+<p>Sign in with your authorised school account.</p>
+{error&&<div className="error">{error}</div>}
+<form onSubmit={signIn}>
+<input type="email" required placeholder="School email" value={login.email}
+onChange={e=>setLogin({...login,email:e.target.value})}/>
+<input type="password" required placeholder="Password" value={login.password}
+onChange={e=>setLogin({...login,password:e.target.value})}/>
+<button className="primary">Sign in to workspace ↗</button>
+</form>
+<button type="button" onClick={()=>{setShowInvite(true);setError('')}}>Have an invitation token? Accept invitation</button>
+<small className="muted">Secure access for authorised school staff</small>
+</>}
+</div>
+</section>
+</div>;
 const title=nav.find(x=>x[0]===page)?.[1]||'Overview';
 const classStats=CLASSES.map(name=>({name,north:students.filter(s=>s.class_name===name&&s.stream==='North').length,south:students.filter(s=>s.class_name===name&&s.stream==='South').length,total:students.filter(s=>s.class_name===name).length}));
 const maxClassCount=Math.max(1,...classStats.map(x=>x.total));
