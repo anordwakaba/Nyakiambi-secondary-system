@@ -60,6 +60,20 @@ CREATE TABLE IF NOT EXISTS timetables (
   CHECK (end_time > start_time)
 );
 
+CREATE TABLE IF NOT EXISTS school_calendar (
+  id BIGSERIAL PRIMARY KEY,
+  title TEXT NOT NULL,
+  entry_type TEXT NOT NULL CHECK (
+    entry_type IN ('term','opening','closing','holiday','event')
+  ),
+  start_date DATE NOT NULL,
+  end_date DATE NOT NULL,
+  description TEXT DEFAULT '',
+  created_by BIGINT REFERENCES staff(id),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  CHECK (end_date >= start_date)
+);
+
 CREATE TABLE IF NOT EXISTS marks (
   id BIGSERIAL PRIMARY KEY,
   student_id BIGINT REFERENCES students(id) ON DELETE CASCADE,

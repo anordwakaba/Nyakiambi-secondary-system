@@ -375,6 +375,50 @@ app.delete('/api/timetables/:id',
   })
 );
 
+// School calendar management.
+app.get('/api/calendar',wrap(async(q,s)=>{
+  const r=await query(`
+    SELECT c.*,st.full_name AS created_by_name
+    FROM school_calendar c
+    LEFT JOIN staff st ON st.id=c.created_by
+    ORDER BY c.start_date,c.id
+  `);
+  s.json({items:r.rows});
+}));
+
+app.post('/api/calendar',
+  allow('super_admin','principal','deputy_principal'),
+  wrap(async(q,s)=>{
+    const b=q.body||{};
+    const title=clean(b.title);
+    const type=clean(b.entryType);
+    const start=clean(b.startDate);
+    const end=clean(b.endDate);
+    const description=clean(b.description||'');
+
+    if(!title||!['term','opening','closing','holiday','event'].includes(type)||
+       !/^\d{4}-\d{2}-\d{2}$/.test(start)||
+       !/^\d{4}-\d{2}-\d{2}$/.test(end)||end<start)
+      return s.status(400).json({error:'Check all calendar fields.'});
+
+    const r=await query(`
+      INSERT INTO school_calendar(title,entry_type,start_date,end_date,description,created_by)
+      VALUES($1,$2,$3,$4,$5,$6) RETURNING *
+    `,[title,type,start,end,description,q.user.id]);
+
+    s.status(201).json(r.rows[0]);
+  })
+);
+
+app.delete('/api/calendar/:id',
+  allow('super_admin','principal','deputy_principal'),
+  wrap(async(q,s)=>{
+    const r=await query('DELETE FROM school_calendar WHERE id=$1 RETURNING id',[q.params.id]);
+    if(!r.rowCount)return s.status(404).json({error:'Calendar entry not found'});
+    s.json({ok:true});
+  })
+);
+
 app.get('/api/team',allow('super_admin'),wrap(async(q,s)=>s.json({items:(await query('SELECT id,full_name,email,role,is_active FROM staff ORDER BY id')).rows})));
 app.post('/api/team/invitations',allow('super_admin'),wrap(async(q,s)=>{const email=clean(q.body.email,254).toLowerCase(),role=clean(q.body.role);if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!ROLES.includes(role))return s.status(400).json({error:'Invalid email or role'});const token=crypto.randomBytes(32).toString('hex'),hash=crypto.createHash('sha256').update(token).digest('hex');await query("INSERT INTO staff_invitations(email,role,token_hash,expires_at,created_by) VALUES($1,$2,$3,NOW()+INTERVAL '7 days',$4)",[email,role,hash,q.user.id]);s.status(201).json({invitationToken:token,expiresInDays:7})}));
 app.patch('/api/team/:id/role',allow('super_admin'),wrap(async(q,s)=>{if(String(q.user.id)===q.params.id||!ROLES.includes(q.body.role))return s.status(400).json({error:'Invalid role change'});const r=await query('UPDATE staff SET role=$1 WHERE id=$2 RETURNING id,email,full_name,role,is_active',[q.body.role,q.params.id]);if(!r.rowCount)return s.status(404).json({error:'Staff not found'});s.json(r.rows[0])}));
