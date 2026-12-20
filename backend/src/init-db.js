@@ -36,6 +36,16 @@ CREATE TABLE IF NOT EXISTS students (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS teacher_subject_assignments (
+  id BIGSERIAL PRIMARY KEY,
+  teacher_id BIGINT NOT NULL REFERENCES staff(id) ON DELETE CASCADE,
+  subject TEXT NOT NULL,
+  class_name TEXT NOT NULL CHECK (class_name IN ('Form 4','Grade 11','Grade 10')),
+  stream TEXT NOT NULL CHECK (stream IN ('North','South')),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (teacher_id, subject, class_name, stream)
+);
+
 CREATE TABLE IF NOT EXISTS marks (
   id BIGSERIAL PRIMARY KEY,
   student_id BIGINT REFERENCES students(id) ON DELETE CASCADE,

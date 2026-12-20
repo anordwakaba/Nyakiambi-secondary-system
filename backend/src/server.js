@@ -39,13 +39,25 @@ app.post('/api/marks',allow('teacher'),wrap(async(q,s)=>{
   }
 
   const st=await query(
-    'SELECT curriculum FROM students WHERE id=$1',
+    'SELECT curriculum,class_name,stream FROM students WHERE id=$1',
     [b.studentId]
   );
 
   if(!st.rowCount||st.rows[0].curriculum!==b.curriculum){
     return s.status(400).json({
       error:'Student missing or curriculum mismatch'
+    });
+  }
+
+  const assigned=await query(`
+    SELECT id FROM teacher_subject_assignments
+    WHERE teacher_id=$1 AND subject=$2
+      AND class_name=$3 AND stream=$4
+  `,[q.user.id,sub,st.rows[0].class_name,st.rows[0].stream]);
+
+  if(!assigned.rowCount){
+    return s.status(403).json({
+      error:'You are not assigned to teach this subject, class and stream.'
     });
   }
 
@@ -226,6 +238,63 @@ app.patch('/api/marks/:id/resubmit',allow('teacher'),wrap(async(q,s)=>{
 
   s.json(r.rows[0]);
 }));
+
+
+// Teacher subject assignments
+app.get('/api/teacher-assignments',
+  allow('super_admin','principal','hod','teacher'),
+  wrap(async(q,s)=>{
+    const own=q.user.role==='teacher';
+    const r=await query(`
+      SELECT a.*,st.full_name AS teacher_name
+      FROM teacher_subject_assignments a
+      JOIN staff st ON st.id=a.teacher_id
+      WHERE ($1::boolean=false OR a.teacher_id=$2)
+      ORDER BY a.class_name,a.stream,a.subject
+    `,[own,q.user.id]);
+    s.json({items:r.rows});
+  })
+);
+
+app.post('/api/teacher-assignments',
+  allow('super_admin','principal','hod'),
+  wrap(async(q,s)=>{
+    const b=q.body||{};
+    const teacherId=Number(b.teacherId);
+    const subject=clean(b.subject);
+    const className=clean(b.className);
+    const stream=clean(b.stream);
+    if(!Number.isInteger(teacherId)||!subjects['8-4-4'].concat(subjects.CBC).includes(subject)||!C.includes(className)||!S.includes(stream))
+      return s.status(400).json({error:'Invalid teacher assignment details'});
+    const teacher=await query("SELECT id FROM staff WHERE id=$1 AND role='teacher' AND is_active=true",[teacherId]);
+    if(!teacher.rowCount)return s.status(404).json({error:'Active teacher not found'});
+    const r=await query(`
+      INSERT INTO teacher_subject_assignments(teacher_id,subject,class_name,stream)
+      VALUES($1,$2,$3,$4)
+      ON CONFLICT(teacher_id,subject,class_name,stream) DO UPDATE SET subject=EXCLUDED.subject
+      RETURNING *
+    `,[teacherId,subject,className,stream]);
+    s.status(201).json(r.rows[0]);
+  })
+);
+
+app.delete('/api/teacher-assignments/:id',
+  allow('super_admin','principal','hod'),
+  wrap(async(q,s)=>{
+    const r=await query('DELETE FROM teacher_subject_assignments WHERE id=$1 RETURNING id',[q.params.id]);
+    if(!r.rowCount)return s.status(404).json({error:'Assignment not found'});
+    s.json({ok:true});
+  })
+);
+
+app.get('/api/teacher-assignments/teachers',
+  allow('super_admin','principal','hod'),
+  wrap(async(q,s)=>s.json({
+    items:(await query(
+      "SELECT id,full_name FROM staff WHERE role='teacher' AND is_active=true ORDER BY full_name"
+    )).rows
+  }))
+);
 
 app.get('/api/team',allow('super_admin'),wrap(async(q,s)=>s.json({items:(await query('SELECT id,full_name,email,role,is_active FROM staff ORDER BY id')).rows})));
 app.post('/api/team/invitations',allow('super_admin'),wrap(async(q,s)=>{const email=clean(q.body.email,254).toLowerCase(),role=clean(q.body.role);if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!ROLES.includes(role))return s.status(400).json({error:'Invalid email or role'});const token=crypto.randomBytes(32).toString('hex'),hash=crypto.createHash('sha256').update(token).digest('hex');await query("INSERT INTO staff_invitations(email,role,token_hash,expires_at,created_by) VALUES($1,$2,$3,NOW()+INTERVAL '7 days',$4)",[email,role,hash,q.user.id]);s.status(201).json({invitationToken:token,expiresInDays:7})}));
