@@ -296,6 +296,85 @@ app.get('/api/teacher-assignments/teachers',
   }))
 );
 
+
+// HOD timetable management.
+app.get('/api/timetables',wrap(async(q,s)=>{
+  const r=await query(`
+    SELECT t.*,st.full_name AS teacher_name
+    FROM timetables t
+    JOIN staff st ON st.id=t.teacher_id
+    ORDER BY t.class_name,t.stream,
+      CASE t.day_of_week
+        WHEN 'Monday' THEN 1 WHEN 'Tuesday' THEN 2
+        WHEN 'Wednesday' THEN 3 WHEN 'Thursday' THEN 4 ELSE 5
+      END,t.start_time
+  `);
+  s.json({items:r.rows});
+}));
+
+app.post('/api/timetables',
+  allow('super_admin','principal','hod'),
+  wrap(async(q,s)=>{
+    const b=q.body||{};
+    const teacherId=Number(b.teacherId);
+    const className=clean(b.className);
+    const stream=clean(b.stream);
+    const subject=clean(b.subject);
+    const day=clean(b.day);
+    const start=clean(b.startTime);
+    const end=clean(b.endTime);
+
+    if(!C.includes(className)||!S.includes(stream)||
+       !['Monday','Tuesday','Wednesday','Thursday','Friday'].includes(day)||
+       !/^([01]\d|2[0-3]):[0-5]\d$/.test(start)||
+       !/^([01]\d|2[0-3]):[0-5]\d$/.test(end)||start>=end||!subject||
+       !Number.isInteger(teacherId))
+      return s.status(400).json({error:'Check all timetable fields.'});
+
+    const assigned=await query(`
+      SELECT id FROM teacher_subject_assignments
+      WHERE teacher_id=$1 AND subject=$2 AND class_name=$3 AND stream=$4
+    `,[teacherId,subject,className,stream]);
+
+    if(!assigned.rowCount)
+      return s.status(400).json({error:'Teacher is not assigned to this subject, class and stream.'});
+
+    const clash=await query(`
+      SELECT id FROM timetables
+      WHERE day_of_week=$1 AND teacher_id=$2
+        AND start_time < $3::time AND end_time > $4::time
+    `,[day,teacherId,end,start]);
+
+    if(clash.rowCount)
+      return s.status(409).json({error:'Teacher already has a lesson during that time.'});
+
+    const classClash=await query(`
+      SELECT id FROM timetables
+      WHERE day_of_week=$1 AND class_name=$2 AND stream=$3
+        AND start_time < $4::time AND end_time > $5::time
+    `,[day,className,stream,end,start]);
+
+    if(classClash.rowCount)
+      return s.status(409).json({error:'This class already has a lesson during that time.'});
+
+    const r=await query(`
+      INSERT INTO timetables(class_name,stream,subject,teacher_id,day_of_week,start_time,end_time,created_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *
+    `,[className,stream,subject,teacherId,day,start,end,q.user.id]);
+
+    s.status(201).json(r.rows[0]);
+  })
+);
+
+app.delete('/api/timetables/:id',
+  allow('super_admin','principal','hod'),
+  wrap(async(q,s)=>{
+    const r=await query('DELETE FROM timetables WHERE id=$1 RETURNING id',[q.params.id]);
+    if(!r.rowCount)return s.status(404).json({error:'Timetable entry not found'});
+    s.json({ok:true});
+  })
+);
+
 app.get('/api/team',allow('super_admin'),wrap(async(q,s)=>s.json({items:(await query('SELECT id,full_name,email,role,is_active FROM staff ORDER BY id')).rows})));
 app.post('/api/team/invitations',allow('super_admin'),wrap(async(q,s)=>{const email=clean(q.body.email,254).toLowerCase(),role=clean(q.body.role);if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!ROLES.includes(role))return s.status(400).json({error:'Invalid email or role'});const token=crypto.randomBytes(32).toString('hex'),hash=crypto.createHash('sha256').update(token).digest('hex');await query("INSERT INTO staff_invitations(email,role,token_hash,expires_at,created_by) VALUES($1,$2,$3,NOW()+INTERVAL '7 days',$4)",[email,role,hash,q.user.id]);s.status(201).json({invitationToken:token,expiresInDays:7})}));
 app.patch('/api/team/:id/role',allow('super_admin'),wrap(async(q,s)=>{if(String(q.user.id)===q.params.id||!ROLES.includes(q.body.role))return s.status(400).json({error:'Invalid role change'});const r=await query('UPDATE staff SET role=$1 WHERE id=$2 RETURNING id,email,full_name,role,is_active',[q.body.role,q.params.id]);if(!r.rowCount)return s.status(404).json({error:'Staff not found'});s.json(r.rows[0])}));

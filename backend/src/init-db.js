@@ -46,6 +46,20 @@ CREATE TABLE IF NOT EXISTS teacher_subject_assignments (
   UNIQUE (teacher_id, subject, class_name, stream)
 );
 
+CREATE TABLE IF NOT EXISTS timetables (
+  id BIGSERIAL PRIMARY KEY,
+  class_name TEXT NOT NULL CHECK (class_name IN ('Form 4','Grade 11','Grade 10')),
+  stream TEXT NOT NULL CHECK (stream IN ('North','South')),
+  subject TEXT NOT NULL,
+  teacher_id BIGINT NOT NULL REFERENCES staff(id),
+  day_of_week TEXT NOT NULL CHECK (day_of_week IN ('Monday','Tuesday','Wednesday','Thursday','Friday')),
+  start_time TIME NOT NULL,
+  end_time TIME NOT NULL,
+  created_by BIGINT REFERENCES staff(id),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  CHECK (end_time > start_time)
+);
+
 CREATE TABLE IF NOT EXISTS marks (
   id BIGSERIAL PRIMARY KEY,
   student_id BIGINT REFERENCES students(id) ON DELETE CASCADE,
