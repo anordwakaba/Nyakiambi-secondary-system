@@ -103,6 +103,8 @@ ADD CONSTRAINT staff_role_check CHECK (
     'deputy_principal',
     'hod',
     'accounts_officer',
+    'bursar',
+    'storekeeper',
     'teacher'
   )
 );

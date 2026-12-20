@@ -8,6 +8,8 @@ export const ROLES = [
   'deputy_principal',
   'hod',
   'accounts_officer',
+  'bursar',
+  'storekeeper',
   'teacher'
 ];
 

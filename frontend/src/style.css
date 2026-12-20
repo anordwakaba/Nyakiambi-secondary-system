@@ -47,3 +47,48 @@
 @media(max-width:1100px){.overview-charts{grid-template-columns:1fr}.chart-panel{min-height:290px}}
 @media(max-width:850px){.stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat-card{padding:15px;min-height:132px}.overview-charts{gap:10px}.chart-panel,.structure-panel{padding:17px}.enrolment-chart{gap:8px;padding-left:2px;padding-right:2px}}
 @media(max-width:480px){.stats{grid-template-columns:1fr 1fr}.stats article strong{font-size:20px}.stat-foot{font-size:9px}.chart-heading h3{font-size:15px}.chart-total{font-size:17px}}
+
+/* Appearance controls */
+.theme-tools{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-bottom:18px;font-size:12px;color:#87938a}
+.theme-tools select,.theme-select{padding:8px 10px;border:1px solid #dce4da;border-radius:8px;background:white;color:#26392f}
+.password-options{display:flex;justify-content:flex-end;margin-top:-5px}
+.password-toggle{background:transparent;border:0;color:#287653;cursor:pointer;font-size:12px;padding:5px}
+.theme-select{font-size:12px;max-width:110px}
+:root[data-theme="dark"]{color-scheme:dark}
+:root[data-theme="dark"] body{background:#111b17;color:#e5eee8}
+:root[data-theme="dark"] main,
+:root[data-theme="dark"] main>header{background:#17231d;color:#d4e1d8}
+:root[data-theme="dark"] main>header{border-color:#304238}
+:root[data-theme="dark"] .panel,
+:root[data-theme="dark"] .stat-card,
+:root[data-theme="dark"] .chart-panel,
+:root[data-theme="dark"] .structure-panel,
+:root[data-theme="dark"] .modal,
+:root[data-theme="dark"] .loginbox{background:#1d2c24;color:#e5eee8;border-color:#35483c}
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] textarea,
+:root[data-theme="dark"] .theme-tools select,
+:root[data-theme="dark"] .theme-select{background:#26382e;color:#e5eee8;border-color:#465b4d}
+:root[data-theme="dark"] td,
+:root[data-theme="dark"] th{border-color:#35483c;color:#dce8df}
+:root[data-theme="dark"] .muted,
+:root[data-theme="dark"] .theme-tools{color:#a9b9ae}
+@media(prefers-color-scheme:dark){
+:root[data-theme="system"]{color-scheme:dark}
+:root[data-theme="system"] body{background:#111b17;color:#e5eee8}
+:root[data-theme="system"] main,
+:root[data-theme="system"] main>header{background:#17231d;color:#d4e1d8}
+:root[data-theme="system"] main>header{border-color:#304238}
+:root[data-theme="system"] .panel,
+:root[data-theme="system"] .stat-card,
+:root[data-theme="system"] .chart-panel,
+:root[data-theme="system"] .structure-panel,
+:root[data-theme="system"] .modal,
+:root[data-theme="system"] .loginbox{background:#1d2c24;color:#e5eee8;border-color:#35483c}
+:root[data-theme="system"] input,
+:root[data-theme="system"] select,
+:root[data-theme="system"] textarea{background:#26382e;color:#e5eee8;border-color:#465b4d}
+:root[data-theme="system"] td,
+:root[data-theme="system"] th{border-color:#35483c;color:#dce8df}
+}
