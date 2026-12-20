@@ -375,6 +375,88 @@ app.delete('/api/timetables/:id',
   })
 );
 
+// Automatic teacher-on-duty rotation.
+app.get('/api/duty-roster',wrap(async(q,s)=>{
+  const r=await query(`
+    SELECT d.id,d.duty_date,d.teacher_id,st.full_name AS teacher_name
+    FROM teacher_duty_roster d
+    JOIN staff st ON st.id=d.teacher_id
+    ORDER BY d.duty_date DESC
+    LIMIT 100
+  `);
+  s.json({items:r.rows});
+}));
+
+app.post('/api/duty-roster',
+  allow('super_admin','principal','deputy_principal'),
+  wrap(async(q,s)=>{
+    const date=clean(q.body?.dutyDate);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date))
+      return s.status(400).json({error:'Enter a valid duty date.'});
+
+    const c=await pool.connect();
+    try{
+      await c.query('BEGIN');
+      await c.query("SELECT pg_advisory_xact_lock(827361)");
+
+      const existing=await c.query(
+        'SELECT id FROM teacher_duty_roster WHERE duty_date=$1',[date]
+      );
+      if(existing.rowCount){
+        await c.query('ROLLBACK');
+        return s.status(409).json({error:'A teacher is already assigned for this date.'});
+      }
+
+      const teachers=await c.query(
+        "SELECT id FROM staff WHERE role='teacher' AND is_active=true ORDER BY id"
+      );
+      if(!teachers.rowCount){
+        await c.query('ROLLBACK');
+        return s.status(400).json({error:'No active teachers available.'});
+      }
+
+      const previous=await c.query(`
+        SELECT teacher_id FROM teacher_duty_roster
+        WHERE duty_date < $1 ORDER BY duty_date DESC LIMIT 1
+      `,[date]);
+
+      let index=0;
+      if(previous.rowCount){
+        const last=teachers.rows.findIndex(
+          t=>String(t.id)===String(previous.rows[0].teacher_id)
+        );
+        index=(last+1)%teachers.rowCount;
+      }
+
+      const teacher=teachers.rows[index];
+      const result=await c.query(`
+        INSERT INTO teacher_duty_roster(teacher_id,duty_date,assigned_by)
+        VALUES($1,$2,$3)
+        RETURNING *
+      `,[teacher.id,date,q.user.id]);
+
+      await c.query('COMMIT');
+      s.status(201).json({...result.rows[0],teacher_name:
+        (await query('SELECT full_name FROM staff WHERE id=$1',[teacher.id])).rows[0].full_name
+      });
+    }catch(e){
+      await c.query('ROLLBACK');
+      throw e;
+    }finally{c.release()}
+  })
+);
+
+app.delete('/api/duty-roster/:id',
+  allow('super_admin','principal','deputy_principal'),
+  wrap(async(q,s)=>{
+    const r=await query(
+      'DELETE FROM teacher_duty_roster WHERE id=$1 RETURNING id',[q.params.id]
+    );
+    if(!r.rowCount)return s.status(404).json({error:'Duty entry not found'});
+    s.json({ok:true});
+  })
+);
+
 // School calendar management.
 app.get('/api/calendar',wrap(async(q,s)=>{
   const r=await query(`

@@ -20,6 +20,14 @@ CREATE TABLE IF NOT EXISTS staff (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+CREATE TABLE IF NOT EXISTS teacher_duty_roster (
+  id BIGSERIAL PRIMARY KEY,
+  teacher_id BIGINT NOT NULL REFERENCES staff(id),
+  duty_date DATE NOT NULL UNIQUE,
+  assigned_by BIGINT REFERENCES staff(id),
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS students (
   id BIGSERIAL PRIMARY KEY,
   full_name TEXT NOT NULL,
