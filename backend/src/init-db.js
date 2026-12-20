@@ -106,6 +106,30 @@ CREATE TABLE IF NOT EXISTS certificates (
   remarks TEXT DEFAULT ''
 );
 
+CREATE TABLE IF NOT EXISTS inventory (
+  id BIGSERIAL PRIMARY KEY,
+  item_name TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('food','stationery','furniture','equipment','other')),
+  quantity INTEGER NOT NULL DEFAULT 0 CHECK (quantity >= 0),
+  unit TEXT NOT NULL DEFAULT 'pcs',
+  condition TEXT NOT NULL DEFAULT 'good' CHECK (condition IN ('good','needs_repair','damaged')),
+  notes TEXT DEFAULT '',
+  updated_by BIGINT REFERENCES staff(id),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS inventory_movements (
+  id BIGSERIAL PRIMARY KEY,
+  inventory_id BIGINT NOT NULL REFERENCES inventory(id),
+  movement_type TEXT NOT NULL CHECK (movement_type IN ('purchase','issue','adjustment')),
+  quantity INTEGER NOT NULL CHECK (quantity > 0),
+  supplier TEXT DEFAULT '',
+  reason TEXT DEFAULT '',
+  movement_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  recorded_by BIGINT REFERENCES staff(id),
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
 CREATE TABLE IF NOT EXISTS payments (
   id BIGSERIAL PRIMARY KEY,
   student_id BIGINT REFERENCES students(id),

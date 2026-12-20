@@ -12,7 +12,7 @@ useEffect(()=>{
 
 const [assignments,setAssignments]=useState([]),[teachers,setTeachers]=useState([]),[assignment,setAssignment]=useState({teacherId:'',subject:'Mathematics',className:'Form 4',stream:'North'});
 const [timetables,setTimetables]=useState([]);
-const [calendar,setCalendar]=useState([]),[dutyRoster,setDutyRoster]=useState([]),[dutyDate,setDutyDate]=useState(new Date().toLocaleDateString('en-CA'));
+const [calendar,setCalendar]=useState([]),[dutyRoster,setDutyRoster]=useState([]),[dutyDate,setDutyDate]=useState(new Date().toLocaleDateString('en-CA')),[inventory,setInventory]=useState([]),[movements,setMovements]=useState([]),[stockItem,setStockItem]=useState({itemName:'',category:'food',quantity:0,unit:'pcs',condition:'good',supplier:'',notes:''}),[stockMove,setStockMove]=useState({itemId:'',movementType:'purchase',quantity:1,supplier:'',reason:''});
 const [calendarEntry,setCalendarEntry]=useState({title:'',entryType:'term',startDate:'',endDate:'',description:''});
 const [lesson,setLesson]=useState({teacherId:'',subject:'Mathematics',className:'Form 4',stream:'North',day:'Monday',startTime:'08:00',endTime:'08:40'});
 
@@ -28,7 +28,7 @@ const [showInvite,setShowInvite]=useState(
 );
 
 async function api(path,opts={}){const r=await fetch(API+path,{...opts,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(opts.headers||{})}}),d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||'Request failed');return d}
-async function load(){if(!token||!user)return;setLoading(true);setError('');try{const[s,m]=await Promise.all([api('/api/students'),api('/api/marks')]);setStudents(s.items);setMarks(m.items);if(['super_admin','principal','deputy_principal'].includes(user.role))setCerts((await api('/api/certificates')).items);if(['super_admin','principal','accounts_officer','bursar'].includes(user.role))setPayments((await api('/api/payments')).items);if(['super_admin','principal','hod','teacher'].includes(user.role))setAssignments((await api('/api/teacher-assignments')).items);setTimetables((await api('/api/timetables')).items);setCalendar((await api('/api/calendar')).items);setDutyRoster((await api('/api/duty-roster')).items);if(['super_admin','principal','hod'].includes(user.role))setTeachers((await api('/api/teacher-assignments/teachers')).items);if(user.role==='super_admin')setTeam((await api('/api/team')).items)}catch(e){setError(e.message)}finally{setLoading(false)}}
+async function load(){if(!token||!user)return;setLoading(true);setError('');try{const[s,m]=await Promise.all([api('/api/students'),api('/api/marks')]);setStudents(s.items);setMarks(m.items);if(['super_admin','principal','deputy_principal'].includes(user.role))setCerts((await api('/api/certificates')).items);if(['super_admin','principal','accounts_officer','bursar'].includes(user.role))setPayments((await api('/api/payments')).items);if(['super_admin','principal','hod','teacher'].includes(user.role))setAssignments((await api('/api/teacher-assignments')).items);setTimetables((await api('/api/timetables')).items);setCalendar((await api('/api/calendar')).items);setDutyRoster((await api('/api/duty-roster')).items);if(['super_admin','principal','storekeeper'].includes(user.role)){setInventory((await api('/api/inventory')).items);setMovements((await api('/api/inventory/movements')).items)}if(['super_admin','principal','hod'].includes(user.role))setTeachers((await api('/api/teacher-assignments/teachers')).items);if(user.role==='super_admin')setTeam((await api('/api/team')).items)}catch(e){setError(e.message)}finally{setLoading(false)}}
 useEffect(()=>{if(token)api('/api/me').then(setUser).catch(()=>{localStorage.removeItem('nyakiambi_token');setToken('')})},[]);
 useEffect(()=>{if(user)load()},[user]);
 async function act(fn){setError('');try{await fn();await load()}catch(e){setError(e.message)}}
@@ -69,7 +69,7 @@ async function acceptInvitation(e){
 
 function signOut(){localStorage.removeItem('nyakiambi_token');setToken('');setUser(null)}
 function printDoc(title,html){let w=window.open('','_blank');if(!w)return;w.document.write(`<html><head><title>${title}</title><style>body{font-family:Arial;padding:40px;color:#173d30}h1,h2{text-align:center}table{width:100%;border-collapse:collapse}td,th{border:1px solid #ccc;padding:9px;text-align:left}</style></head><body>${html}<script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close()}
-const manage=['super_admin','principal','deputy_principal'].includes(user?.role),accounts=['super_admin','principal','accounts_officer','bursar'].includes(user?.role),admin=user?.role==='super_admin',assignmentAccess=['super_admin','principal','hod'].includes(user?.role),nav=[['overview','Overview',LayoutDashboard],['students','Students',GraduationCap],['population','Population',Users],['exams','Examinations',BookOpen],['performance','Performance',ChartNoAxesCombined],...(manage?[['certificates','Certificates',Award]]:[]),...(admin?[['team','Staff & roles',Shield]]:[]),...(['super_admin','principal','hod','teacher'].includes(user?.role)?[['assignments','Teaching assignments',BookOpen]]:[]),...(['super_admin','principal','hod','teacher'].includes(user?.role)?[['timetables','Timetable',BookOpen]]:[]),...[['calendar','School calendar',CalendarDays],['duty','Teacher on duty',Users]],...(accounts?[['accounts','Accounts',Wallet]]:[])],visible=useMemo(()=>students.filter(s=>(filter==='All'||s.class_name===filter)&&`${s.full_name} ${s.admission_no} ${s.parent_phone}`.toLowerCase().includes(q.toLowerCase())),[students,filter,q]),groups=CLASSES.map(c=>({name:c,items:students.filter(s=>s.class_name===c)})),studentOpts=students.map(s=><option key={s.id} value={s.id}>{s.full_name} · {s.admission_no}</option>);
+const manage=['super_admin','principal','deputy_principal'].includes(user?.role),accounts=['super_admin','principal','accounts_officer','bursar'].includes(user?.role),admin=user?.role==='super_admin',assignmentAccess=['super_admin','principal','hod'].includes(user?.role),nav=[['overview','Overview',LayoutDashboard],['students','Students',GraduationCap],['population','Population',Users],['exams','Examinations',BookOpen],['performance','Performance',ChartNoAxesCombined],...(manage?[['certificates','Certificates',Award]]:[]),...(admin?[['team','Staff & roles',Shield]]:[]),...(['super_admin','principal','hod','teacher'].includes(user?.role)?[['assignments','Teaching assignments',BookOpen]]:[]),...(['super_admin','principal','hod','teacher'].includes(user?.role)?[['timetables','Timetable',BookOpen]]:[]),...[['calendar','School calendar',CalendarDays],['duty','Teacher on duty',Users]],...(accounts?[['accounts','Accounts',Wallet]]:[]),...(['super_admin','principal','storekeeper'].includes(user?.role)?[['inventory','Inventory',Wallet]]:[])],visible=useMemo(()=>students.filter(s=>(filter==='All'||s.class_name===filter)&&`${s.full_name} ${s.admission_no} ${s.parent_phone}`.toLowerCase().includes(q.toLowerCase())),[students,filter,q]),groups=CLASSES.map(c=>({name:c,items:students.filter(s=>s.class_name===c)})),studentOpts=students.map(s=><option key={s.id} value={s.id}>{s.full_name} · {s.admission_no}</option>);
 if(!token||!user)return <div className="login">
 <section className="hero">
 <div className="brand"><School/> NYAKIAMBI SECONDARY</div>
@@ -123,6 +123,15 @@ const maxClassCount=Math.max(1,...classStats.map(x=>x.total));
 const streamTotals={north:students.filter(s=>s.stream==='North').length,south:students.filter(s=>s.stream==='South').length};
 const publishedMarks=marks.filter(m=>m.workflow_status==='published');
 const subjectStats=[...new Set(publishedMarks.map(m=>m.subject))].map(subject=>{const entries=publishedMarks.filter(m=>m.subject===subject),average=entries.reduce((sum,m)=>sum+Number(m.score||0),0)/entries.length;return{subject,average,entries:entries.length}}).sort((a,b)=>b.average-a.average).slice(0,6);
+async function saveStockItem(e){
+  e.preventDefault();
+  await act(()=>api('/api/inventory',{method:'POST',body:JSON.stringify(stockItem)}));
+  setStockItem({itemName:'',category:'food',quantity:0,unit:'pcs',condition:'good',supplier:'',notes:''});
+}
+async function saveStockMovement(e){
+  e.preventDefault();
+  await act(()=>api('/api/inventory/'+stockMove.itemId+'/movements',{method:'POST',body:JSON.stringify(stockMove)}));
+}
 async function saveDuty(e){
   e.preventDefault();
   await act(()=>api('/api/duty-roster',{method:'POST',body:JSON.stringify({dutyDate})}));
@@ -236,6 +245,33 @@ printDoc('Exam report',`<h1>NYAKIAMBI SECONDARY SCHOOL</h1><h2>Examination repor
 <label>End<input required type="time" value={lesson.endTime} onChange={e=>setLesson({...lesson,endTime:e.target.value})}/></label>
 <button className="primary">Add lesson</button></form>}
 <Table heads={['Day','Time','Class','Stream','Subject','Teacher','Action']} rows={timetables.map(t=>[t.day_of_week,String(t.start_time).slice(0,5)+'–'+String(t.end_time).slice(0,5),t.class_name,t.stream,t.subject,t.teacher_name,assignmentAccess?<button onClick={()=>act(()=>api('/api/timetables/'+t.id,{method:'DELETE'}))}>Remove</button>:'—'])}/></>}
+{page==='inventory'&&<><h1>School inventory</h1>
+<p>Record purchases, issue items and monitor available stock.</p>
+<form className="panel formrow" onSubmit={saveStockItem}>
+<h3>Add new stock item</h3>
+<input placeholder="Item name" required value={stockItem.itemName} onChange={e=>setStockItem({...stockItem,itemName:e.target.value})}/>
+<select value={stockItem.category} onChange={e=>setStockItem({...stockItem,category:e.target.value})}><option value="food">Food</option><option value="stationery">Stationery</option><option value="furniture">Furniture</option><option value="equipment">Equipment</option><option value="other">Other</option></select>
+<input type="number" min="0" required placeholder="Opening quantity" value={stockItem.quantity} onChange={e=>setStockItem({...stockItem,quantity:Number(e.target.value)})}/>
+<input placeholder="Unit (pcs, bags, kg)" value={stockItem.unit} onChange={e=>setStockItem({...stockItem,unit:e.target.value})}/>
+<input placeholder="Supplier" value={stockItem.supplier} onChange={e=>setStockItem({...stockItem,supplier:e.target.value})}/>
+<select value={stockItem.condition} onChange={e=>setStockItem({...stockItem,condition:e.target.value})}><option value="good">Good</option><option value="needs_repair">Needs repair</option><option value="damaged">Damaged</option></select>
+<input placeholder="Notes" value={stockItem.notes} onChange={e=>setStockItem({...stockItem,notes:e.target.value})}/>
+<button className="primary">Add item</button>
+</form>
+<form className="panel formrow" onSubmit={saveStockMovement}>
+<h3>Record stock movement</h3>
+<select required value={stockMove.itemId} onChange={e=>setStockMove({...stockMove,itemId:e.target.value})}><option value="">Select item</option>{inventory.map(i=><option key={i.id} value={i.id}>{i.item_name} · Available: {i.quantity} {i.unit}</option>)}</select>
+<select value={stockMove.movementType} onChange={e=>setStockMove({...stockMove,movementType:e.target.value})}><option value="purchase">New purchase (add stock)</option><option value="issue">Issue/remove (deduct stock)</option></select>
+<input type="number" min="1" required value={stockMove.quantity} onChange={e=>setStockMove({...stockMove,quantity:Number(e.target.value)})}/>
+<input placeholder="Supplier (for purchases)" value={stockMove.supplier} onChange={e=>setStockMove({...stockMove,supplier:e.target.value})}/>
+<input placeholder="Reason / issued to" value={stockMove.reason} onChange={e=>setStockMove({...stockMove,reason:e.target.value})}/>
+<button className="primary">Save movement</button>
+</form>
+<h2>Current stock</h2>
+<Table heads={['Item','Category','Available','Condition','Notes']} rows={inventory.map(i=>[i.item_name,i.category,i.quantity+' '+i.unit,i.condition,i.notes||'—'])}/>
+<h2>Stock movement history</h2>
+<Table heads={['Date','Item','Movement','Quantity','Supplier','Reason','Recorded by']} rows={movements.map(m=>[String(m.movement_date).slice(0,10),m.item_name,m.movement_type,m.quantity,m.supplier||'—',m.reason||'—',m.recorded_by_name||'—'])}/>
+</>}
 {page==='duty'&&<><h1>Teacher on duty</h1>
 <p>Teachers rotate automatically in staff order.</p>
 {manage&&<form className="panel formrow" onSubmit={saveDuty}>

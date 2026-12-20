@@ -507,6 +507,75 @@ app.patch('/api/team/:id/role',allow('super_admin'),wrap(async(q,s)=>{if(String(
 app.patch('/api/team/:id/status',allow('super_admin'),wrap(async(q,s)=>{if(String(q.user.id)===q.params.id)return s.status(400).json({error:'Cannot deactivate yourself'});const r=await query('UPDATE staff SET is_active=$1 WHERE id=$2 RETURNING id,email,full_name,role,is_active',[!!q.body.active,q.params.id]);if(!r.rowCount)return s.status(404).json({error:'Staff not found'});s.json(r.rows[0])}));
 app.get('/api/certificates',leadership,wrap(async(q,s)=>s.json({items:(await query('SELECT c.*,st.full_name AS student_name,st.admission_no FROM certificates c JOIN students st ON st.id=c.student_id ORDER BY issue_date DESC')).rows})));
 app.post('/api/certificates',leadership,wrap(async(q,s)=>{const b=q.body||{};if(!b.studentId||!clean(b.certificateType)||!clean(b.certificateNumber)||!/^\d{4}-\d{2}-\d{2}$/.test(b.issueDate)||!Number.isInteger(Number(b.academicYear)))return s.status(400).json({error:'Complete certificate fields'});const r=await query('INSERT INTO certificates(student_id,certificate_type,certificate_number,issue_date,academic_year,remarks) VALUES($1,$2,$3,$4,$5,$6) RETURNING *',[b.studentId,clean(b.certificateType),clean(b.certificateNumber).toUpperCase(),b.issueDate,Number(b.academicYear),clean(b.remarks)]);s.status(201).json(r.rows[0])}));
+// Storekeeper inventory and stock movement management.
+const stockManagers=['super_admin','principal','storekeeper'];
+app.get('/api/inventory',allow(...stockManagers),wrap(async(q,s)=>{
+  s.json({items:(await query('SELECT * FROM inventory ORDER BY category,item_name')).rows});
+}));
+app.get('/api/inventory/movements',allow(...stockManagers),wrap(async(q,s)=>{
+  s.json({items:(await query(`SELECT m.*,i.item_name,st.full_name AS recorded_by_name
+    FROM inventory_movements m JOIN inventory i ON i.id=m.inventory_id
+    LEFT JOIN staff st ON st.id=m.recorded_by
+    ORDER BY m.movement_date DESC,m.id DESC LIMIT 500`)).rows});
+}));
+app.post('/api/inventory',allow(...stockManagers),wrap(async(q,s)=>{
+  const b=q.body||{},name=clean(b.itemName),category=clean(b.category),
+    quantity=Number(b.quantity||0),unit=clean(b.unit,30)||'pcs',
+    condition=clean(b.condition)||'good';
+  if(!name||!['food','stationery','furniture','equipment','other'].includes(category)||
+     !Number.isInteger(quantity)||quantity<0||
+     !['good','needs_repair','damaged'].includes(condition))
+    return s.status(400).json({error:'Invalid inventory details'});
+  const c=await pool.connect();
+  try{
+    await c.query('BEGIN');
+    const item=(await c.query(`INSERT INTO inventory
+      (item_name,category,quantity,unit,condition,notes,updated_by)
+      VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+      [name,category,quantity,unit,condition,clean(b.notes),q.user.id])).rows[0];
+    if(quantity>0)await c.query(`INSERT INTO inventory_movements
+      (inventory_id,movement_type,quantity,supplier,reason,recorded_by)
+      VALUES($1,'purchase',$2,$3,'Opening stock',$4)`,
+      [item.id,quantity,clean(b.supplier),q.user.id]);
+    await c.query('COMMIT');
+    s.status(201).json(item);
+  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
+}));
+app.post('/api/inventory/:id/movements',allow(...stockManagers),wrap(async(q,s)=>{
+  const b=q.body||{},type=clean(b.movementType),quantity=Number(b.quantity);
+  if(!['purchase','issue'].includes(type)||!Number.isInteger(quantity)||quantity<=0)
+    return s.status(400).json({error:'Enter a valid movement and positive quantity'});
+  const c=await pool.connect();
+  try{
+    await c.query('BEGIN');
+    const item=await c.query('SELECT * FROM inventory WHERE id=$1 FOR UPDATE',[q.params.id]);
+    if(!item.rowCount){await c.query('ROLLBACK');return s.status(404).json({error:'Item not found'})}
+    const current=item.rows[0];
+    if(type==='issue'&&quantity>current.quantity){
+      await c.query('ROLLBACK');
+      return s.status(400).json({error:'Not enough stock available'});
+    }
+    const updated=(await c.query(`UPDATE inventory SET quantity=quantity+$1,
+      updated_by=$2,updated_at=NOW() WHERE id=$3 RETURNING *`,
+      [type==='purchase'?quantity:-quantity,q.user.id,q.params.id])).rows[0];
+    await c.query(`INSERT INTO inventory_movements
+      (inventory_id,movement_type,quantity,supplier,reason,recorded_by)
+      VALUES($1,$2,$3,$4,$5,$6)`,
+      [q.params.id,type,quantity,clean(b.supplier),clean(b.reason),q.user.id]);
+    await c.query('COMMIT');
+    s.status(201).json(updated);
+  }catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}
+}));
+app.patch('/api/inventory/:id',allow(...stockManagers),wrap(async(q,s)=>{
+  const b=q.body||{},condition=clean(b.condition);
+  if(!['good','needs_repair','damaged'].includes(condition))
+    return s.status(400).json({error:'Invalid condition'});
+  const r=await query('UPDATE inventory SET condition=$1,notes=$2,updated_by=$3,updated_at=NOW() WHERE id=$4 RETURNING *',
+    [condition,clean(b.notes),q.user.id,q.params.id]);
+  if(!r.rowCount)return s.status(404).json({error:'Item not found'});
+  s.json(r.rows[0]);
+}));
+
 app.get('/api/payments',allow('super_admin','principal','accounts_officer','bursar'),wrap(async(q,s)=>s.json({items:(await query('SELECT p.*,st.full_name AS student_name,st.admission_no FROM payments p JOIN students st ON st.id=p.student_id ORDER BY paid_at DESC')).rows})));
 app.post('/api/payments',allow('super_admin','principal','accounts_officer','bursar'),wrap(async(q,s)=>{const id=Number(q.body.studentId),amt=Number(q.body.amount),method=clean(q.body.method);if(!id||!Number.isFinite(amt)||amt<=0||!method)return s.status(400).json({error:'Invalid payment'});const c=await pool.connect();try{await c.query('BEGIN');const st=await c.query('SELECT id FROM students WHERE id=$1 FOR UPDATE',[id]);if(!st.rowCount){await c.query('ROLLBACK');return s.status(404).json({error:'Student not found'})}const p=await c.query('INSERT INTO payments(student_id,amount,method,reference,received_by) VALUES($1,$2,$3,$4,$5) RETURNING *',[id,amt,method,clean(q.body.reference),q.user.id]);await c.query('UPDATE students SET fee_balance=GREATEST(0,fee_balance-$1) WHERE id=$2',[amt,id]);await c.query('COMMIT');s.status(201).json(p.rows[0])}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}}));
 app.use((e,q,s,n)=>{console.error(e);if(e.code==='23505')return s.status(409).json({error:'A record with this unique value already exists'});s.status(500).json({error:process.env.NODE_ENV==='production'?'Server error':e.message})});
