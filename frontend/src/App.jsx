@@ -43,7 +43,39 @@ async function sendAiMessage(e){
     setAiMessages(old=>[...old,{role:'assistant',text:err.message}]);
   }finally{setAiBusy(false)}
 }
-async function load(){if(!token||!user)return;setLoading(true);setError('');try{const[s,m]=await Promise.all([api('/api/students'),api('/api/marks')]);setStudents(s.items);setMarks(m.items);if(['super_admin','principal','deputy_principal'].includes(user.role))setCerts((await api('/api/certificates')).items);if(['super_admin','principal','accounts_officer','bursar'].includes(user.role))setPayments((await api('/api/payments')).items);if(['super_admin','principal','hod','teacher'].includes(user.role))setAssignments((await api('/api/teacher-assignments')).items);setTimetables((await api('/api/timetables')).items);setCalendar((await api('/api/calendar')).items);setDutyRoster((await api('/api/duty-roster')).items);if(['super_admin','principal','storekeeper'].includes(user.role)){setInventory((await api('/api/inventory')).items);setMovements((await api('/api/inventory/movements')).items)}if(['super_admin','principal','hod'].includes(user.role))setTeachers((await api('/api/teacher-assignments/teachers')).items);if(user.role==='super_admin')setTeam((await api('/api/team')).items)}catch(e){setError(e.message)}finally{setLoading(false)}}
+async function load(){
+if(!token||!user)return;
+setLoading(true);setError('');
+try{
+const jobs=[
+['students','/api/students'],
+['marks','/api/marks'],
+['timetables','/api/timetables'],
+['calendar','/api/calendar'],
+['dutyRoster','/api/duty-roster']
+];
+if(['super_admin','principal','deputy_principal'].includes(user.role))jobs.push(['certs','/api/certificates']);
+if(['super_admin','principal','accounts_officer','bursar'].includes(user.role))jobs.push(['payments','/api/payments']);
+if(['super_admin','principal','hod','teacher'].includes(user.role))jobs.push(['assignments','/api/teacher-assignments']);
+if(['super_admin','principal','storekeeper'].includes(user.role)){
+jobs.push(['inventory','/api/inventory'],['movements','/api/inventory/movements']);
+}
+if(['super_admin','principal','hod'].includes(user.role))jobs.push(['teachers','/api/teacher-assignments/teachers']);
+if(user.role==='super_admin')jobs.push(['team','/api/team']);
+const results=Object.fromEntries(await Promise.all(jobs.map(async([key,path])=>[key,await api(path)])));
+setStudents(results.students.items);setMarks(results.marks.items);
+if(results.certs)setCerts(results.certs.items);
+if(results.payments)setPayments(results.payments.items);
+if(results.assignments)setAssignments(results.assignments.items);
+if(results.timetables)setTimetables(results.timetables.items);
+if(results.calendar)setCalendar(results.calendar.items);
+if(results.dutyRoster)setDutyRoster(results.dutyRoster.items);
+if(results.inventory)setInventory(results.inventory.items);
+if(results.movements)setMovements(results.movements.items);
+if(results.teachers)setTeachers(results.teachers.items);
+if(results.team)setTeam(results.team.items);
+}catch(e){setError(e.message)}finally{setLoading(false)}
+}
 useEffect(()=>{if(token)api('/api/me').then(setUser).catch(()=>{localStorage.removeItem('nyakiambi_token');setToken('')})},[]);
 useEffect(()=>{if(user)load()},[user]);
 async function act(fn){setError('');try{await fn();await load()}catch(e){setError(e.message)}}
