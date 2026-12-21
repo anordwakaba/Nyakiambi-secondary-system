@@ -33,11 +33,12 @@ async function sendAiMessage(e){
   e?.preventDefault();
   const message=aiInput.trim();
   if(!message||aiBusy)return;
+  const history=aiMessages.slice(-8).map(m=>({role:m.role,text:m.text}));
   setAiMessages(old=>[...old,{role:'user',text:message}]);
   setAiInput('');
   setAiBusy(true);
   try{
-    const result=await api('/api/ai/chat',{method:'POST',body:JSON.stringify({message})});
+    const result=await api('/api/ai/chat',{method:'POST',body:JSON.stringify({message,history})});
     setAiMessages(old=>[...old,{role:'assistant',text:result.reply}]);
   }catch(err){
     setAiMessages(old=>[...old,{role:'assistant',text:err.message}]);
