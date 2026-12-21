@@ -22,7 +22,15 @@ const [calendar,setCalendar]=useState([]),[dutyRoster,setDutyRoster]=useState([]
 const [calendarEntry,setCalendarEntry]=useState({title:'',entryType:'term',startDate:'',endDate:'',description:''});
 const [lesson,setLesson]=useState({teacherId:'',subject:'Mathematics',className:'Form 4',stream:'North',day:'Monday',startTime:'08:00',endTime:'08:40'});
 
-const[token,setToken]=useState(localStorage.getItem('nyakiambi_token')||''),[user,setUser]=useState(null),[page,setPage]=useState('overview'),[students,setStudents]=useState([]),[marks,setMarks]=useState([]),[team,setTeam]=useState([]),[certs,setCerts]=useState([]),[payments,setPayments]=useState([]),[error,setError]=useState(''),[loading,setLoading]=useState(false),[q,setQ]=useState(''),[filter,setFilter]=useState('All'),[login,setLogin]=useState({email:'',password:''}),[student,setStudent]=useState({name:'',admission:'',className:'Form 4',stream:'North',feeBalance:0,yearEntered:new Date().getFullYear(),yearToFinish:new Date().getFullYear()+4,parentPhone:'',curriculum:'8-4-4'}),[mark,setMark]=useState({studentId:'',examName:'End Term Assessment',year:new Date().getFullYear(),term:'Term 1',curriculum:'8-4-4',subject:'Mathematics',score:0,teacherComment:''}),[invite,setInvite]=useState({email:'',role:'teacher'}),[inviteToken,setInviteToken]=useState(''),[cert,setCert]=useState({studentId:'',certificateType:'Leaving Certificate',certificateNumber:'',issueDate:new Date().toISOString().slice(0,10),academicYear:new Date().getFullYear(),remarks:''}),[payment,setPayment]=useState({studentId:'',amount:'',method:'Cash',reference:''}),[modal,setModal]=useState(''),[editingMark,setEditingMark]=useState(null),[reviewNote,setReviewNote]=useState('');
+const[token,setToken]=useState(localStorage.getItem('nyakiambi_token')||''),[user,setUser]=useState(null),[page,setPage]=useState('overview'),[students,setStudents]=useState([]),[marks,setMarks]=useState([]),[team,setTeam]=useState([]),[certs,setCerts]=useState([]),[payments,setPayments]=useState([]),[error,setError]=useState(''),[loading,setLoading]=useState(false),[q,setQ]=useState(''),[filter,setFilter]=useState('All'),[login,setLogin]=useState({email:'',password:''}),[student,setStudent]=useState({name:'',admission:'',className:'Form 4',stream:'North',feeBalance:0,yearEntered:new Date().getFullYear(),yearToFinish:new Date().getFullYear()+4,parentPhone:'',curriculum:'8-4-4'}),[mark,setMark]=useState({studentId:'',examName:'End Term Assessment',year:new Date().getFullYear(),term:'Term 1',curriculum:'8-4-4',subject:'Mathematics',score:0,teacherComment:''}),[invite,setInvite]=useState({email:'',role:'teacher'}),[inviteToken,setInviteToken]=useState(''),[cert,setCert]=useState({studentId:'',certificateType:'Leaving Certificate',certificateNumber:'',issueDate:new Date().toISOString().slice(0,10),academicYear:new Date().getFullYear(),remarks:''}),[payment,setPayment]=useState({studentId:'',amount:'',method:'Cash',reference:''}),
+[feeStructures,setFeeStructures]=useState([]),[feeBalances,setFeeBalances]=useState({items:[],summary:{},groups:[]}),
+[ledgerAccounts,setLedgerAccounts]=useState([]),[ledgerTransactions,setLedgerTransactions]=useState([]),
+[trialBalance,setTrialBalance]=useState({items:[],totals:{}}),
+[accountMonth,setAccountMonth]=useState(new Date().toISOString().slice(0,7)),
+[feeStructure,setFeeStructure]=useState({academicYear:new Date().getFullYear(),term:'Term 1',className:'Form 4',stream:'North',feeName:'Tuition',amount:''}),
+[incomeExpense,setIncomeExpense]=useState({type:'income',accountId:'',description:'',amount:'',reference:''}),
+[statement,setStatement]=useState(null),[statementStudent,setStatementStudent]=useState(''),
+[modal,setModal]=useState(''),[editingMark,setEditingMark]=useState(null),[reviewNote,setReviewNote]=useState('');
 const [invitation,setInvitation]=useState({
   token:new URLSearchParams(window.location.search).get('invite')||'',
   fullName:'',
@@ -62,7 +70,12 @@ const jobs=[
 ['dutyRoster','/api/duty-roster']
 ];
 if(['super_admin','principal','deputy_principal'].includes(user.role))jobs.push(['certs','/api/certificates']);
-if(['super_admin','principal','accounts_officer','bursar'].includes(user.role))jobs.push(['payments','/api/payments']);
+if(['super_admin','accounts_officer','bursar'].includes(user.role)){
+jobs.push(['payments','/api/payments'],['feeStructures','/api/fee-structures'],
+['feeBalances','/api/fee-balances'],['ledgerAccounts','/api/ledger/accounts'],
+['ledgerTransactions','/api/ledger/transactions'],
+['trialBalance','/api/trial-balance?month='+accountMonth]);
+}
 if(['super_admin','principal','hod','teacher'].includes(user.role))jobs.push(['assignments','/api/teacher-assignments']);
 if(['super_admin','principal','storekeeper'].includes(user.role)){
 jobs.push(['inventory','/api/inventory'],['movements','/api/inventory/movements']);
@@ -73,6 +86,11 @@ const results=Object.fromEntries(await Promise.all(jobs.map(async([key,path])=>[
 setStudents(results.students.items);setMarks(results.marks.items);
 if(results.certs)setCerts(results.certs.items);
 if(results.payments)setPayments(results.payments.items);
+if(results.feeStructures)setFeeStructures(results.feeStructures.items);
+if(results.feeBalances)setFeeBalances(results.feeBalances);
+if(results.ledgerAccounts)setLedgerAccounts(results.ledgerAccounts.items);
+if(results.ledgerTransactions)setLedgerTransactions(results.ledgerTransactions.items);
+if(results.trialBalance)setTrialBalance(results.trialBalance);
 if(results.assignments)setAssignments(results.assignments.items);
 if(results.timetables)setTimetables(results.timetables.items);
 if(results.calendar)setCalendar(results.calendar.items);
@@ -123,7 +141,7 @@ async function acceptInvitation(e){
 
 function signOut(){localStorage.removeItem('nyakiambi_token');setToken('');setUser(null)}
 function printDoc(title,html){let w=window.open('','_blank');if(!w)return;w.document.write(`<html><head><title>${title}</title><style>body{font-family:Arial;padding:40px;color:#173d30}h1,h2{text-align:center}table{width:100%;border-collapse:collapse}td,th{border:1px solid #ccc;padding:9px;text-align:left}</style></head><body>${html}<script>window.onload=()=>window.print()<\/script></body></html>`);w.document.close()}
-const manage=['super_admin','principal','deputy_principal'].includes(user?.role),accounts=['super_admin','principal','accounts_officer','bursar'].includes(user?.role),admin=user?.role==='super_admin',assignmentAccess=['super_admin','principal','hod'].includes(user?.role),nav=[['overview','Overview',LayoutDashboard],['students','Students',GraduationCap],['population','Population',Users],['exams','Examinations',BookOpen],['performance','Performance',ChartNoAxesCombined],...(manage?[['certificates','Certificates',Award]]:[]),...(admin?[['team','Staff & roles',Shield]]:[]),...(['super_admin','principal','hod','teacher'].includes(user?.role)?[['assignments','Teaching assignments',BookOpen]]:[]),...(['super_admin','principal','hod','teacher'].includes(user?.role)?[['timetables','Timetable',BookOpen]]:[]),...[['calendar','School calendar',CalendarDays],['duty','Teacher on duty',Users]],...(accounts?[['accounts','Accounts',Wallet]]:[]),...(['super_admin','principal','storekeeper'].includes(user?.role)?[['inventory','Inventory',Wallet]]:[])],visible=useMemo(()=>students.filter(s=>(filter==='All'||s.class_name===filter)&&`${s.full_name} ${s.admission_no} ${s.parent_phone}`.toLowerCase().includes(q.toLowerCase())),[students,filter,q]),groups=CLASSES.map(c=>({name:c,items:students.filter(s=>s.class_name===c)})),studentOpts=students.map(s=><option key={s.id} value={s.id}>{s.full_name} · {s.admission_no}</option>);
+const manage=['super_admin','principal','deputy_principal'].includes(user?.role),accounts=['super_admin','accounts_officer','bursar'].includes(user?.role),admin=user?.role==='super_admin',assignmentAccess=['super_admin','principal','hod'].includes(user?.role),nav=[['overview','Overview',LayoutDashboard],['students','Students',GraduationCap],['population','Population',Users],['exams','Examinations',BookOpen],['performance','Performance',ChartNoAxesCombined],...(manage?[['certificates','Certificates',Award]]:[]),...(admin?[['team','Staff & roles',Shield]]:[]),...(['super_admin','principal','hod','teacher'].includes(user?.role)?[['assignments','Teaching assignments',BookOpen]]:[]),...(['super_admin','principal','hod','teacher'].includes(user?.role)?[['timetables','Timetable',BookOpen]]:[]),...[['calendar','School calendar',CalendarDays],['duty','Teacher on duty',Users]],...(accounts?[['accounts','Accounts',Wallet]]:[]),...(['super_admin','principal','storekeeper'].includes(user?.role)?[['inventory','Inventory',Wallet]]:[])],visible=useMemo(()=>students.filter(s=>(filter==='All'||s.class_name===filter)&&`${s.full_name} ${s.admission_no} ${s.parent_phone}`.toLowerCase().includes(q.toLowerCase())),[students,filter,q]),groups=CLASSES.map(c=>({name:c,items:students.filter(s=>s.class_name===c)})),studentOpts=students.map(s=><option key={s.id} value={s.id}>{s.full_name} · {s.admission_no}</option>);
 if(!token||!user)return <div className="login">
 <section className="hero">
 <div className="brand"><School/> NYAKIAMBI SECONDARY</div>
@@ -263,6 +281,38 @@ body:JSON.stringify({reviewNote:note.trim()})
 async function createInvite(e){e.preventDefault();await act(async()=>{let d=await api('/api/team/invitations',{method:'POST',body:JSON.stringify(invite)});setInviteToken(d.invitationToken);setInvite({...invite,email:''})})}
 async function saveCert(e){e.preventDefault();await act(async()=>api('/api/certificates',{method:'POST',body:JSON.stringify(cert)}))}
 async function savePayment(e){e.preventDefault();await act(async()=>{await api('/api/payments',{method:'POST',body:JSON.stringify(payment)});setPayment({...payment,amount:'',reference:''})})}
+async function saveFeeStructure(e){
+e.preventDefault();
+await act(async()=>{
+await api('/api/fee-structures',{method:'POST',body:JSON.stringify(feeStructure)});
+setFeeStructure({...feeStructure,feeName:'',amount:''});
+});
+}
+async function editFeeStructure(f){
+const name=window.prompt('Fee description:',f.fee_name);
+if(name===null)return;
+const amount=window.prompt('Fee amount (KES):',f.amount);
+if(amount===null)return;
+await act(()=>api('/api/fee-structures/'+f.id,{method:'PUT',body:JSON.stringify({feeName:name,amount:Number(amount)})}));
+}
+async function applyFeeStructure(f){
+if(!window.confirm('Apply '+f.fee_name+' to all students in '+f.class_name+' / '+f.stream+'?'))return;
+await act(()=>api('/api/fee-structures/'+f.id+'/apply',{method:'POST'}));
+}
+async function saveIncomeExpense(e){
+e.preventDefault();
+await act(async()=>{
+await api('/api/ledger/transactions',{method:'POST',body:JSON.stringify(incomeExpense)});
+setIncomeExpense({...incomeExpense,description:'',amount:'',reference:''});
+});
+}
+async function loadStatement(id){
+setStatementStudent(id);
+if(!id){setStatement(null);return;}
+try{setStatement(await api('/api/students/'+id+'/fee-statement'));}
+catch(e){setError(e.message);}
+}
+
 return <div className="layout"><aside className="sidebar"><div className="brand"><School/> NYAKIAMBI</div><small className="muted">SCHOOL MANAGEMENT</small><nav>{nav.map(([id,label,Icon])=><button className={page===id?'active':''} onClick={()=>setPage(id)} key={id}><Icon size={17}/>{label}</button>)}</nav><div className="user"><b>{user.fullName}</b><small>{LABEL[user.role]}</small><button onClick={signOut}><LogOut size={15}/> Sign out</button></div></aside><main><header><button className="mobile" onClick={()=>document.querySelector('.sidebar').classList.toggle('open')}><Menu/></button><span>School / <b>{title}</b></span><span>{new Date().toLocaleDateString('en-KE')}</span><select className="theme-select" aria-label="Appearance" value={theme} onChange={e=>setTheme(e.target.value)}><option value="light">Light</option><option value="dark">Dark</option><option value="system">System</option></select></header><div className="content">{error&&<div className="error">{error}</div>}{loading&&<p className="muted">Loading records…</p>}
 {page==='overview'&&<><div className="heading overview-heading"><div><small>NYAKIAMBI SECONDARY SCHOOL</small><h1>School overview</h1><p>Your school's enrolment, finances and academic activity at a glance.</p></div><button onClick={load}><RefreshCw size={15}/> Refresh data</button></div><div className="stats"><article className="stat-card stat-students"><span className="stat-icon"><GraduationCap size={19}/></span><small>Students enrolled</small><strong>{students.length}</strong><span className="stat-foot">Across 3 learning levels</span></article><article className="stat-card stat-fees"><span className="stat-icon"><Wallet size={19}/></span><small>Outstanding fees</small><strong>{money(students.reduce((a,s)=>a+Number(s.fee_balance),0))}</strong><span className="stat-foot">Total recorded balances</span></article><article className="stat-card stat-exams"><span className="stat-icon"><BookOpen size={19}/></span><small>Exam entries</small><strong>{marks.length}</strong><span className="stat-foot">Marks recorded</span></article><article className="stat-card stat-streams"><span className="stat-icon"><Users size={19}/></span><small>Active streams</small><strong>2</strong><span className="stat-foot">North and South</span></article></div><div className="overview-charts"><section className="panel chart-panel"><div className="chart-heading"><div><small className="eyebrow">STUDENT POPULATION</small><h3>Enrolment by class</h3><p>Compare student numbers across North and South streams.</p></div><span className="chart-total">{students.length} <small>students</small></span></div><div className="enrolment-chart">{classStats.map(g=><div className="enrolment-column" key={g.name}><div className="stack-track"><div className="stack-bar" style={{height:(g.total/maxClassCount*100)+'%'}}><span className="stack-north" style={{height:(g.total?g.north/g.total*100:0)+'%'}} title={'North: '+g.north}></span><span className="stack-south" style={{height:(g.total?g.south/g.total*100:0)+'%'}} title={'South: '+g.south}></span></div></div><b>{g.name}</b><small>{g.total} students</small></div>)}</div><div className="chart-legend"><span><i className="legend-north"></i>North ({streamTotals.north})</span><span><i className="legend-south"></i>South ({streamTotals.south})</span></div>{!students.length&&<p className="chart-empty">Student enrolment will appear here when records are added.</p>}</section><section className="panel chart-panel"><div className="chart-heading"><div><small className="eyebrow">ACADEMIC RESULTS</small><h3>Subject performance</h3><p>Average score from recorded examination marks.</p></div><span className="chart-total">{marks.length} <small>entries</small></span></div>{subjectStats.length?<div className="performance-bars">{subjectStats.map(item=><div className="performance-row" key={item.subject}><div className="performance-label"><b>{item.subject}</b><span>{item.average.toFixed(1)}%</span></div><div className="performance-track"><span style={{width:Math.max(0,Math.min(100,item.average))+'%'}}></span></div><small>{item.entries} {item.entries===1?'entry':'entries'}</small></div>)}</div>:<div className="chart-empty performance-empty"><ChartNoAxesCombined size={30}/><b>No examination data yet</b><span>Subject averages will appear after teachers enter marks.</span></div>}</section></div><section className="panel structure-panel"><div className="chart-heading"><div><small className="eyebrow">SCHOOL STRUCTURE</small><h3>Class distribution</h3><p>Student totals for each level and stream.</p></div></div><div className="classgrid">{classStats.map(g=><div key={g.name}><div className="class-card-top"><b>{g.name}</b><strong>{g.total}</strong></div><div className="class-mini-track"><span className="mini-north" style={{width:(g.total?g.north/g.total*100:0)+'%'}}></span><span className="mini-south" style={{width:(g.total?g.south/g.total*100:0)+'%'}}></span></div><small>North {g.north} <span>·</span> South {g.south}</small></div>)}</div></section></>}{page==='students'&&<><div className="heading"><div><small>STUDENT RECORDS</small><h1>Students</h1></div>{manage&&<button className="primary" onClick={()=>setModal('student')}><Plus size={15}/> Add student</button>}</div><div className="toolbar"><input placeholder="Search students…" value={q} onChange={e=>setQ(e.target.value)}/><select value={filter} onChange={e=>setFilter(e.target.value)}><option>All</option>{CLASSES.map(c=><option key={c}>{c}</option>)}</select></div><ExportButtons title="Students" filename="students-register" headers={['Student','Admission','Class','Stream','Curriculum','Fee balance','Parent phone']} rows={visible.map(x=>({'Student':x.full_name,'Admission':x.admission_no,'Class':x.class_name,'Stream':x.stream,'Curriculum':x.curriculum,'Fee balance':money(x.fee_balance),'Parent phone':x.parent_phone}))}/><Table heads={['Student','Admission','Class / Stream','Curriculum','Fee balance','Parent phone']} rows={visible.map(s=>[s.full_name,s.admission_no,s.class_name+' / '+s.stream,s.curriculum,money(s.fee_balance),s.parent_phone])}/></>}
 {page==='population'&&<><div className="heading"><h1>Population by class</h1><ExportButtons title="Population register" filename="population-register" headers={['Class','Name','Admission','Stream','Parent phone']} rows={groups.flatMap(g=>g.items.map(x=>({'Class':g.name,'Name':x.full_name,'Admission':x.admission_no,'Stream':x.stream,'Parent phone':x.parent_phone})))}/><button onClick={()=>printDoc('Population','<h1>Nyakiambi Secondary School</h1>'+groups.map(g=>`<h2>${g.name}</h2><table><tr><th>Name</th><th>Admission</th><th>Stream</th><th>Parent phone</th></tr>${g.items.map(s=>`<tr><td>${s.full_name}</td><td>${s.admission_no}</td><td>${s.stream}</td><td>${s.parent_phone}</td></tr>`).join('')}</table>`).join(''))}><Printer size={15}/> Print register</button></div>{groups.map(g=><div className="panel" key={g.name}><h3>{g.name} · {g.items.length} students</h3><Table heads={['Name','Admission','Stream','Parent phone']} rows={g.items.map(s=>[s.full_name,s.admission_no,s.stream,s.parent_phone])}/></div>)}</>}
@@ -346,7 +396,79 @@ printDoc('Exam report',`<h1>NYAKIAMBI SECONDARY SCHOOL</h1><h2>Examination repor
 </>}
 {page==='team'&&admin&&<><h1>Staff & roles</h1><form className="panel formrow" onSubmit={createInvite}><input type="email" required placeholder="Staff email" value={invite.email} onChange={e=>setInvite({...invite,email:e.target.value})}/><select value={invite.role} onChange={e=>setInvite({...invite,role:e.target.value})}>{ROLES.map(r=><option value={r}>{LABEL[r]}</option>)}</select><button className="primary">Create invitation</button></form>{inviteToken&&<div className="panel"><b>One-time invitation token</b><p><code>{inviteToken}</code></p><p>Give this token securely to the invited staff member. They must complete account setup using the acceptance flow documented in the API.</p></div>}<Table heads={['Name','Email','Role','Active','Change role','Access']} rows={team.map(t=>[t.full_name,t.email,LABEL[t.role],t.is_active?'Yes':'No',<select value={t.role} onChange={e=>act(()=>api('/api/team/'+t.id+'/role',{method:'PATCH',body:JSON.stringify({role:e.target.value})}))}>{ROLES.map(r=><option value={r}>{LABEL[r]}</option>)}</select>,<button onClick={()=>act(()=>api('/api/team/'+t.id+'/status',{method:'PATCH',body:JSON.stringify({active:!t.is_active})}))}>{t.is_active?'Deactivate':'Activate'}</button>])}/></>}
 {page==='certificates'&&manage&&<><h1>Certificates</h1><ExportButtons title="Certificates register" filename="certificates-register" headers={['Student','Certificate','Number','Year','Date']} rows={certs.map(c=>({'Student':c.student_name,'Certificate':c.certificate_type,'Number':c.certificate_number,'Year':c.academic_year,'Date':String(c.issue_date).slice(0,10)}))}/><form className="panel formgrid" onSubmit={saveCert}><label>Student<select required value={cert.studentId} onChange={e=>setCert({...cert,studentId:e.target.value})}><option value="">Choose student</option>{studentOpts}</select></label><label>Certificate type<select value={cert.certificateType} onChange={e=>setCert({...cert,certificateType:e.target.value})}>{['Leaving Certificate','Academic Excellence','Participation Certificate','Achievement Certificate','Good Conduct Certificate','Completion Certificate'].map(x=><option>{x}</option>)}</select></label><label>Certificate number<input required value={cert.certificateNumber} onChange={e=>setCert({...cert,certificateNumber:e.target.value})}/></label><label>Issue date<input type="date" value={cert.issueDate} onChange={e=>setCert({...cert,issueDate:e.target.value})}/></label><label>Academic year<input type="number" value={cert.academicYear} onChange={e=>setCert({...cert,academicYear:e.target.value})}/></label><label>Remarks<input value={cert.remarks} onChange={e=>setCert({...cert,remarks:e.target.value})}/></label><button className="primary">Save certificate</button></form><Table heads={['Student','Certificate','Number','Year','Date']} rows={certs.map(c=>[c.student_name,c.certificate_type,c.certificate_number,c.academic_year,String(c.issue_date).slice(0,10)])}/></>}
-{page==='accounts'&&accounts&&<><h1>Accounts & fees</h1><ExportButtons title="School payments" filename="school-payments" headers={['Date','Student','Amount','Method','Reference']} rows={payments.map(p=>({'Date':new Date(p.paid_at).toLocaleDateString('en-KE'),'Student':p.student_name,'Amount':money(p.amount),'Method':p.method,'Reference':p.reference||''}))}/><form className="panel formrow" onSubmit={savePayment}><select required value={payment.studentId} onChange={e=>setPayment({...payment,studentId:e.target.value})}><option value="">Select student</option>{studentOpts}</select><input required type="number" min="1" placeholder="Amount KES" value={payment.amount} onChange={e=>setPayment({...payment,amount:e.target.value})}/><select value={payment.method} onChange={e=>setPayment({...payment,method:e.target.value})}>{['Cash','M-Pesa','Bank transfer','Cheque','Other'].map(x=><option>{x}</option>)}</select><input placeholder="Reference" value={payment.reference} onChange={e=>setPayment({...payment,reference:e.target.value})}/><button className="primary">Record payment</button></form><Table heads={['Date','Student','Amount','Method','Reference']} rows={payments.map(p=>[new Date(p.paid_at).toLocaleDateString(),p.student_name,money(p.amount),p.method,p.reference])}/></>}
+{page==='accounts'&&accounts&&<>
+<div className="heading"><div><small>SCHOOL FINANCE</small><h1>Accounts & fees</h1><p>Fees, payments, income, expenditure and financial reporting.</p></div></div>
+<div className="stats">
+<article className="stat-card"><small>Students</small><strong>{feeBalances.summary.students||0}</strong></article>
+<article className="stat-card"><small>Total fees charged</small><strong>{money(feeBalances.summary.totalCharged)}</strong></article>
+<article className="stat-card"><small>Total payments</small><strong>{money(feeBalances.summary.totalPaid)}</strong></article>
+<article className="stat-card"><small>Outstanding balances</small><strong>{money(feeBalances.summary.totalBalance)}</strong></article>
+</div>
+<section className="panel">
+<h3>Set up term fees</h3>
+<form className="formrow" onSubmit={saveFeeStructure}>
+<input type="number" required value={feeStructure.academicYear} onChange={e=>setFeeStructure({...feeStructure,academicYear:Number(e.target.value)})} placeholder="Academic year"/>
+<select value={feeStructure.term} onChange={e=>setFeeStructure({...feeStructure,term:e.target.value})}>{['Term 1','Term 2','Term 3'].map(x=><option key={x}>{x}</option>)}</select>
+<select value={feeStructure.className} onChange={e=>setFeeStructure({...feeStructure,className:e.target.value})}>{CLASSES.map(x=><option key={x}>{x}</option>)}</select>
+<select value={feeStructure.stream} onChange={e=>setFeeStructure({...feeStructure,stream:e.target.value})}>{['North','South'].map(x=><option key={x}>{x}</option>)}</select>
+<input required placeholder="Fee description e.g. Tuition or Lunch" value={feeStructure.feeName} onChange={e=>setFeeStructure({...feeStructure,feeName:e.target.value})}/>
+<input required type="number" min="1" placeholder="Amount KES" value={feeStructure.amount} onChange={e=>setFeeStructure({...feeStructure,amount:e.target.value})}/>
+<button className="primary">Save fee</button>
+</form>
+<Table heads={['Year','Term','Class','Stream','Fee','Amount','Actions']} rows={feeStructures.map(f=>[f.academic_year,f.term,f.class_name,f.stream,f.fee_name,money(f.amount),<><button onClick={()=>editFeeStructure(f)}>Edit</button> <button onClick={()=>applyFeeStructure(f)}>Apply to students</button></>])}/>
+</section>
+<section className="panel">
+<h3>Fee balances by student</h3>
+<ExportButtons title="Student fee balances" filename="student-fee-balances" headers={['Student','Admission','Class','Stream','Opening balance','Charged','Paid','Balance']} rows={feeBalances.items.map(x=>({'Student':x.full_name,'Admission':x.admission_no,'Class':x.class_name,'Stream':x.stream,'Opening balance':money(x.opening_balance),'Charged':money(x.total_charged),'Paid':money(x.total_paid),'Balance':money(x.balance)}))}/>
+<Table heads={['Student','Admission','Class','Stream','Opening','Charged','Paid','Balance']} rows={feeBalances.items.map(x=>[x.full_name,x.admission_no,x.class_name,x.stream,money(x.opening_balance),money(x.total_charged),money(x.total_paid),money(x.balance)])}/>
+<h3>Balances by class and stream</h3>
+<Table heads={['Class','Stream','Students','Outstanding']} rows={feeBalances.groups.map(x=>[x.class_name,x.stream,x.students,money(x.balance)])}/>
+</section>
+<section className="panel">
+<h3>Individual student fee statement</h3>
+<select value={statementStudent} onChange={e=>loadStatement(e.target.value)}><option value="">Select student</option>{studentOpts}</select>
+{statement&&<>
+<h3>{statement.student.full_name} · {statement.student.admission_no}</h3>
+<p>Opening balance: {money(statement.openingBalance)} · Charges: {money(statement.totalCharged)} · Paid: {money(statement.totalPaid)} · Outstanding: <b>{money(statement.balance)}</b></p>
+<h4>Fee charges</h4>
+<Table heads={['Date','Year','Term','Description','Amount']} rows={statement.charges.map(x=>[new Date(x.date).toLocaleDateString('en-KE'),x.academic_year,x.term,x.description,money(x.amount)])}/>
+<h4>Payment history</h4>
+<Table heads={['Date','Description','Method','Reference','Amount']} rows={statement.payments.map(x=>[new Date(x.date).toLocaleDateString('en-KE'),x.description,x.method,x.reference||'',money(x.amount)])}/>
+</>}
+</section>
+<section className="panel">
+<h3>Record student payment</h3>
+<form className="formrow" onSubmit={savePayment}>
+<select required value={payment.studentId} onChange={e=>setPayment({...payment,studentId:e.target.value})}><option value="">Select student</option>{studentOpts}</select>
+<input required type="number" min="1" placeholder="Amount KES" value={payment.amount} onChange={e=>setPayment({...payment,amount:e.target.value})}/>
+<select value={payment.method} onChange={e=>setPayment({...payment,method:e.target.value})}>{['Cash','M-Pesa','Bank transfer','Cheque','Other'].map(x=><option key={x}>{x}</option>)}</select>
+<input placeholder="Payment reference" value={payment.reference} onChange={e=>setPayment({...payment,reference:e.target.value})}/>
+<button className="primary">Record payment</button>
+</form>
+<ExportButtons title="School payments" filename="school-payments" headers={['Date','Student','Amount','Method','Reference']} rows={payments.map(p=>({'Date':new Date(p.paid_at).toLocaleDateString('en-KE'),'Student':p.student_name,'Amount':money(p.amount),'Method':p.method,'Reference':p.reference||''}))}/>
+<Table heads={['Date','Student','Amount','Method','Reference']} rows={payments.map(p=>[new Date(p.paid_at).toLocaleDateString('en-KE'),p.student_name,money(p.amount),p.method,p.reference||''])}/>
+</section>
+<section className="panel">
+<h3>Other income and expenditure</h3>
+<form className="formrow" onSubmit={saveIncomeExpense}>
+<select value={incomeExpense.type} onChange={e=>setIncomeExpense({...incomeExpense,type:e.target.value,accountId:''})}><option value="income">Income</option><option value="expenditure">Expenditure</option></select>
+<select required value={incomeExpense.accountId} onChange={e=>setIncomeExpense({...incomeExpense,accountId:e.target.value})}><option value="">Select account</option>{ledgerAccounts.filter(a=>a.account_type===(incomeExpense.type==='income'?'income':'expense')).map(a=><option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</select>
+<input required placeholder="Description" value={incomeExpense.description} onChange={e=>setIncomeExpense({...incomeExpense,description:e.target.value})}/>
+<input required type="number" min="1" placeholder="Amount KES" value={incomeExpense.amount} onChange={e=>setIncomeExpense({...incomeExpense,amount:e.target.value})}/>
+<input placeholder="Reference" value={incomeExpense.reference} onChange={e=>setIncomeExpense({...incomeExpense,reference:e.target.value})}/>
+<button className="primary">Record transaction</button>
+</form>
+<Table heads={['Date','Description','Type','Amount']} rows={ledgerTransactions.map(x=>[x.entry_date,x.description,x.source_type,money(x.amount)])}/>
+</section>
+<section className="panel">
+<h3>Monthly trial balance</h3>
+<label>Accounting month <input type="month" value={accountMonth} onChange={e=>setAccountMonth(e.target.value)}/></label>
+<Table heads={['Code','Account','Monthly debit','Monthly credit','Closing debit','Closing credit']} rows={trialBalance.items.map(x=>[x.code,x.name,money(x.month_debit),money(x.month_credit),money(x.closing_debit),money(x.closing_credit)])}/>
+<p><b>Monthly totals:</b> Debit {money(trialBalance.totals.monthDebit)} · Credit {money(trialBalance.totals.monthCredit)}</p>
+<p><b>Closing totals:</b> Debit {money(trialBalance.totals.closingDebit)} · Credit {money(trialBalance.totals.closingCredit)}</p>
+</section>
+</>}
+
 </div></main>
 {user&&<><button className="ai-fab" onClick={()=>setAiOpen(!aiOpen)}>{aiOpen?'Close':'Ask AI'}</button>
 {aiOpen&&<section className="ai-chat panel">

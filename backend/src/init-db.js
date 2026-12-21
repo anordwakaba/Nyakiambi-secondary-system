@@ -140,6 +140,169 @@ CREATE TABLE IF NOT EXISTS payments (
   paid_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+
+CREATE TABLE IF NOT EXISTS fee_structures (
+  id BIGSERIAL PRIMARY KEY,
+  academic_year INT NOT NULL,
+  term TEXT NOT NULL,
+  class_name TEXT NOT NULL,
+  stream TEXT NOT NULL CHECK (stream IN ('North','South')),
+  fee_name TEXT NOT NULL,
+  amount NUMERIC(12,2) NOT NULL CHECK (amount > 0),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE,
+  created_by BIGINT REFERENCES staff(id),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (academic_year, term, class_name, stream, fee_name)
+);
+
+CREATE TABLE IF NOT EXISTS student_fee_charges (
+  id BIGSERIAL PRIMARY KEY,
+  student_id BIGINT NOT NULL REFERENCES students(id),
+  fee_structure_id BIGINT REFERENCES fee_structures(id),
+  academic_year INT NOT NULL,
+  term TEXT NOT NULL,
+  description TEXT NOT NULL,
+  amount NUMERIC(12,2) NOT NULL CHECK (amount > 0),
+  charged_by BIGINT REFERENCES staff(id),
+  charged_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE (student_id, fee_structure_id)
+);
+
+CREATE TABLE IF NOT EXISTS student_fee_opening_balances (
+  id BIGSERIAL PRIMARY KEY,
+  student_id BIGINT NOT NULL UNIQUE REFERENCES students(id),
+  amount NUMERIC(12,2) NOT NULL CHECK (amount >= 0),
+  notes TEXT DEFAULT 'Opening balance migrated from previous fee records',
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+INSERT INTO student_fee_opening_balances (student_id, amount)
+SELECT s.id, s.fee_balance + COALESCE(SUM(p.amount), 0)
+FROM students s
+LEFT JOIN payments p ON p.student_id = s.id
+GROUP BY s.id, s.fee_balance
+ON CONFLICT (student_id) DO NOTHING;
+
+
+CREATE TABLE IF NOT EXISTS ledger_accounts (
+  id BIGSERIAL PRIMARY KEY,
+  code TEXT UNIQUE NOT NULL,
+  name TEXT NOT NULL,
+  account_type TEXT NOT NULL CHECK (
+    account_type IN ('asset','liability','equity','income','expense')
+  ),
+  is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE TABLE IF NOT EXISTS journal_entries (
+  id BIGSERIAL PRIMARY KEY,
+  entry_date DATE NOT NULL DEFAULT CURRENT_DATE,
+  description TEXT NOT NULL,
+  reference TEXT,
+  source_type TEXT NOT NULL,
+  source_id BIGINT,
+  created_by BIGINT REFERENCES staff(id),
+  created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS journal_lines (
+  id BIGSERIAL PRIMARY KEY,
+  journal_entry_id BIGINT NOT NULL REFERENCES journal_entries(id),
+  account_id BIGINT NOT NULL REFERENCES ledger_accounts(id),
+  student_id BIGINT REFERENCES students(id),
+  description TEXT,
+  debit NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (debit >= 0),
+  credit NUMERIC(12,2) NOT NULL DEFAULT 0 CHECK (credit >= 0),
+  CHECK (
+    (debit > 0 AND credit = 0) OR
+    (credit > 0 AND debit = 0)
+  )
+);
+
+CREATE INDEX IF NOT EXISTS journal_entries_date_idx
+ON journal_entries(entry_date);
+
+CREATE INDEX IF NOT EXISTS journal_lines_account_idx
+ON journal_lines(account_id);
+
+CREATE INDEX IF NOT EXISTS journal_lines_student_idx
+ON journal_lines(student_id);
+
+INSERT INTO ledger_accounts(code,name,account_type) VALUES
+('1000','Cash and Bank','asset'),
+('1100','Student Accounts Receivable','asset'),
+('2000','Accounts Payable','liability'),
+('3000','School Fees Income','income'),
+('3100','Lunch Programme Income','income'),
+('3200','Other School Income','income'),
+('4000','Lunch Programme Expenses','expense'),
+('4100','Staff Salaries','expense'),
+('4200','Utilities','expense'),
+('4300','Repairs and Maintenance','expense'),
+('4400','School Supplies','expense'),
+('4900','Other School Expenses','expense'),
+('3900','Opening Balances Equity','equity')
+ON CONFLICT (code) DO NOTHING;
+
+INSERT INTO journal_entries(entry_date,description,source_type,source_id)
+SELECT CURRENT_DATE,'Migrated opening balance for student '||b.student_id,
+       'opening_balance',b.student_id
+FROM student_fee_opening_balances b
+WHERE b.amount > 0
+AND NOT EXISTS (
+  SELECT 1 FROM journal_entries j
+  WHERE j.source_type='opening_balance' AND j.source_id=b.student_id
+);
+
+INSERT INTO journal_lines(journal_entry_id,account_id,student_id,description,debit,credit)
+SELECT j.id,a.id,b.student_id,'Opening student receivable',b.amount,0
+FROM journal_entries j
+JOIN student_fee_opening_balances b ON b.student_id=j.source_id
+JOIN ledger_accounts a ON a.code='1100'
+WHERE j.source_type='opening_balance'
+AND NOT EXISTS (
+  SELECT 1 FROM journal_lines l WHERE l.journal_entry_id=j.id
+)
+UNION ALL
+SELECT j.id,a.id,b.student_id,'Opening balance equity',0,b.amount
+FROM journal_entries j
+JOIN student_fee_opening_balances b ON b.student_id=j.source_id
+JOIN ledger_accounts a ON a.code='3900'
+WHERE j.source_type='opening_balance'
+AND NOT EXISTS (
+  SELECT 1 FROM journal_lines l WHERE l.journal_entry_id=j.id
+);
+
+
+
+INSERT INTO journal_entries(entry_date,description,reference,source_type,source_id,created_by)
+SELECT p.paid_at::date,'Historical student payment: '||p.student_id,
+       p.reference,'historical_payment',p.id,p.received_by
+FROM payments p
+WHERE NOT EXISTS (
+  SELECT 1 FROM journal_entries j
+  WHERE j.source_type='historical_payment' AND j.source_id=p.id
+);
+
+INSERT INTO journal_lines(journal_entry_id,account_id,student_id,description,debit,credit)
+SELECT j.id,a.id,p.student_id,'Historical payment received',p.amount,0
+FROM journal_entries j
+JOIN payments p ON p.id=j.source_id
+JOIN ledger_accounts a ON a.code='1000'
+WHERE j.source_type='historical_payment'
+AND NOT EXISTS (
+  SELECT 1 FROM journal_lines l WHERE l.journal_entry_id=j.id
+)
+UNION ALL
+SELECT j.id,a.id,p.student_id,'Historical fee payment',0,p.amount
+FROM journal_entries j
+JOIN payments p ON p.id=j.source_id
+JOIN ledger_accounts a ON a.code='1100'
+WHERE j.source_type='historical_payment'
+AND NOT EXISTS (
+  SELECT 1 FROM journal_lines l WHERE l.journal_entry_id=j.id
+);
+
 CREATE TABLE IF NOT EXISTS staff_invitations (
   id BIGSERIAL PRIMARY KEY,
   email TEXT NOT NULL,

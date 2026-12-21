@@ -87,8 +87,80 @@ Explain that marks awaiting approval are not published results.`,
 }));
 
 app.get('/api/students',wrap(async(q,s)=>s.json({items:(await query('SELECT * FROM students ORDER BY class_name,stream,full_name')).rows})));
-app.post('/api/students',allow('super_admin','principal','deputy_principal'),wrap(async(q,s)=>{const b=q.body||{},v=[clean(b.name),clean(b.admission,40).toUpperCase(),clean(b.className),clean(b.stream),Number(b.feeBalance||0),Number(b.yearEntered),Number(b.yearToFinish),clean(b.parentPhone,30),b.curriculum];if(!v[0]||!v[1]||!C.includes(v[2])||!S.includes(v[3])||!v[7]||!['CBC','8-4-4'].includes(v[8])||!Number.isInteger(v[5])||!Number.isInteger(v[6])||v[6]<v[5]||!Number.isFinite(v[4])||v[4]<0)return s.status(400).json({error:'Check all student fields.'});const r=await query('INSERT INTO students(full_name,admission_no,class_name,stream,fee_balance,year_entered,year_to_finish,parent_phone,curriculum) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *',v);s.status(201).json(r.rows[0])}));
-app.put('/api/students/:id',allow('super_admin','principal','deputy_principal'),wrap(async(q,s)=>{const b=q.body||{},v=[clean(b.name),clean(b.admission,40).toUpperCase(),clean(b.className),clean(b.stream),Number(b.feeBalance),Number(b.yearEntered),Number(b.yearToFinish),clean(b.parentPhone),b.curriculum,q.params.id];const r=await query('UPDATE students SET full_name=$1,admission_no=$2,class_name=$3,stream=$4,fee_balance=$5,year_entered=$6,year_to_finish=$7,parent_phone=$8,curriculum=$9 WHERE id=$10 RETURNING *',v);if(!r.rowCount)return s.status(404).json({error:'Student not found'});s.json(r.rows[0])}));
+app.post('/api/students',allow('super_admin','principal','deputy_principal'),wrap(async(q,s)=>{
+  const b=q.body||{},v=[
+    clean(b.name),clean(b.admission,40).toUpperCase(),
+    clean(b.className),clean(b.stream),Number(b.feeBalance||0),
+    Number(b.yearEntered),Number(b.yearToFinish),
+    clean(b.parentPhone,30),b.curriculum
+  ];
+  if(!v[0]||!v[1]||!C.includes(v[2])||!S.includes(v[3])||
+     !v[7]||!['CBC','8-4-4'].includes(v[8])||
+     !Number.isInteger(v[5])||!Number.isInteger(v[6])||
+     v[6]<v[5]||!Number.isFinite(v[4])||v[4]<0)
+    return s.status(400).json({error:'Check all student fields.'});
+
+  const c=await pool.connect();
+  try{
+    await c.query('BEGIN');
+    const student=(await c.query(
+      `INSERT INTO students(full_name,admission_no,class_name,stream,fee_balance,
+       year_entered,year_to_finish,parent_phone,curriculum)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,v
+    )).rows[0];
+
+    if(v[4]>0){
+      await c.query(
+        `INSERT INTO student_fee_opening_balances(student_id,amount,notes)
+         VALUES($1,$2,'Opening balance recorded during student registration')`,
+        [student.id,v[4]]
+      );
+      const accounts=await c.query(
+        "SELECT id,code FROM ledger_accounts WHERE code IN ('1100','3900')"
+      );
+      const ar=accounts.rows.find(a=>a.code==='1100');
+      const equity=accounts.rows.find(a=>a.code==='3900');
+      if(!ar||!equity)throw Error('Opening balance ledger accounts are missing');
+
+      const entry=(await c.query(
+        `INSERT INTO journal_entries(description,source_type,source_id,created_by)
+         VALUES($1,'opening_balance',$2,$3) RETURNING id`,
+        ['Opening balance for student '+student.admission_no,student.id,q.user.id]
+      )).rows[0];
+
+      await c.query(
+        `INSERT INTO journal_lines(journal_entry_id,account_id,student_id,description,debit,credit)
+         VALUES($1,$2,$3,'Student opening balance',$4,0),
+               ($1,$5,$3,'Student opening balance',0,$4)`,
+        [entry.id,ar.id,student.id,v[4],equity.id]
+      );
+    }
+    await c.query('COMMIT');
+    s.status(201).json(student);
+  }catch(e){
+    await c.query('ROLLBACK');
+    throw e;
+  }finally{c.release()}
+}));
+app.put('/api/students/:id',allow('super_admin','principal','deputy_principal'),wrap(async(q,s)=>{
+  const b=q.body||{},v=[
+    clean(b.name),clean(b.admission,40).toUpperCase(),
+    clean(b.className),clean(b.stream),Number(b.yearEntered),
+    Number(b.yearToFinish),clean(b.parentPhone),b.curriculum,q.params.id
+  ];
+  if(!v[0]||!v[1]||!C.includes(v[2])||!S.includes(v[3])||
+     !Number.isInteger(v[4])||!Number.isInteger(v[5])||v[5]<v[4]||
+     !v[6]||!['CBC','8-4-4'].includes(v[7]))
+    return s.status(400).json({error:'Check all student fields.'});
+
+  const r=await query(
+    `UPDATE students SET full_name=$1,admission_no=$2,class_name=$3,
+     stream=$4,year_entered=$5,year_to_finish=$6,parent_phone=$7,
+     curriculum=$8 WHERE id=$9 RETURNING *`,v
+  );
+  if(!r.rowCount)return s.status(404).json({error:'Student not found'});
+  s.json(r.rows[0]);
+}));
 app.delete('/api/students/:id',allow('super_admin','principal'),wrap(async(q,s)=>{const r=await query('DELETE FROM students WHERE id=$1',[q.params.id]);s.json({ok:!!r.rowCount})}));
 
 app.get('/api/subjects',(q,s)=>s.json(subjects));
@@ -657,7 +729,330 @@ app.patch('/api/inventory/:id',allow(...stockManagers),wrap(async(q,s)=>{
   s.json(r.rows[0]);
 }));
 
-app.get('/api/payments',allow('super_admin','principal','accounts_officer','bursar'),wrap(async(q,s)=>s.json({items:(await query('SELECT p.*,st.full_name AS student_name,st.admission_no FROM payments p JOIN students st ON st.id=p.student_id ORDER BY paid_at DESC')).rows})));
-app.post('/api/payments',allow('super_admin','principal','accounts_officer','bursar'),wrap(async(q,s)=>{const id=Number(q.body.studentId),amt=Number(q.body.amount),method=clean(q.body.method);if(!id||!Number.isFinite(amt)||amt<=0||!method)return s.status(400).json({error:'Invalid payment'});const c=await pool.connect();try{await c.query('BEGIN');const st=await c.query('SELECT id FROM students WHERE id=$1 FOR UPDATE',[id]);if(!st.rowCount){await c.query('ROLLBACK');return s.status(404).json({error:'Student not found'})}const p=await c.query('INSERT INTO payments(student_id,amount,method,reference,received_by) VALUES($1,$2,$3,$4,$5) RETURNING *',[id,amt,method,clean(q.body.reference),q.user.id]);await c.query('UPDATE students SET fee_balance=GREATEST(0,fee_balance-$1) WHERE id=$2',[amt,id]);await c.query('COMMIT');s.status(201).json(p.rows[0])}catch(e){await c.query('ROLLBACK');throw e}finally{c.release()}}));
+
+const accountRoles=['super_admin','accounts_officer','bursar'];
+
+app.get('/api/fee-structures',allow(...accountRoles),wrap(async(q,s)=>{
+  const r=await query(
+    'SELECT * FROM fee_structures ORDER BY academic_year DESC,term,class_name,stream,fee_name'
+  );
+  s.json({items:r.rows});
+}));
+
+app.post('/api/fee-structures',allow(...accountRoles),wrap(async(q,s)=>{
+  const b=q.body||{},year=Number(b.academicYear),term=clean(b.term,30),
+    cls=clean(b.className),stream=clean(b.stream),name=clean(b.feeName,100),
+    amount=Number(b.amount);
+  if(!Number.isInteger(year)||year<2000||!term||!C.includes(cls)||
+     !S.includes(stream)||!name||!Number.isFinite(amount)||amount<=0)
+    return s.status(400).json({error:'Check the academic year, term, class, stream, fee name and amount.'});
+  const r=await query(
+    `INSERT INTO fee_structures(academic_year,term,class_name,stream,fee_name,amount,created_by)
+     VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+    [year,term,cls,stream,name,amount,q.user.id]
+  );
+  s.status(201).json(r.rows[0]);
+}));
+
+app.put('/api/fee-structures/:id',allow(...accountRoles),wrap(async(q,s)=>{
+  const b=q.body||{},amount=Number(b.amount),name=clean(b.feeName,100);
+  if(!name||!Number.isFinite(amount)||amount<=0)
+    return s.status(400).json({error:'Enter a valid fee name and positive amount.'});
+  const r=await query(
+    'UPDATE fee_structures SET fee_name=$1,amount=$2 WHERE id=$3 RETURNING *',
+    [name,amount,q.params.id]
+  );
+  if(!r.rowCount)return s.status(404).json({error:'Fee structure not found'});
+  s.json(r.rows[0]);
+}));
+
+
+app.post('/api/fee-structures/:id/apply',allow(...accountRoles),wrap(async(q,s)=>{
+  const c=await pool.connect();
+  try{
+    await c.query('BEGIN');
+    const fr=await c.query(
+      'SELECT * FROM fee_structures WHERE id=$1 AND is_active=TRUE FOR UPDATE',
+      [q.params.id]
+    );
+    if(!fr.rowCount){
+      await c.query('ROLLBACK');
+      return s.status(404).json({error:'Active fee structure not found'});
+    }
+    const fee=fr.rows[0];
+    const students=await c.query(
+      'SELECT id FROM students WHERE class_name=$1 AND stream=$2 ORDER BY id',
+      [fee.class_name,fee.stream]
+    );
+    const incomeCode=/lunch/i.test(fee.fee_name)?'3100':'3000';
+    const ar=(await c.query("SELECT id FROM ledger_accounts WHERE code='1100'")).rows[0];
+    const income=(await c.query('SELECT id FROM ledger_accounts WHERE code=$1',[incomeCode])).rows[0];
+    if(!ar||!income)throw Error('Required ledger accounts are missing');
+
+    let applied=0,skipped=0;
+    for(const student of students.rows){
+      const charge=await c.query(
+        `INSERT INTO student_fee_charges(student_id,fee_structure_id,academic_year,term,description,amount,charged_by)
+         VALUES($1,$2,$3,$4,$5,$6,$7)
+         ON CONFLICT(student_id,fee_structure_id) DO NOTHING RETURNING id`,
+        [student.id,fee.id,fee.academic_year,fee.term,fee.fee_name,fee.amount,q.user.id]
+      );
+      if(!charge.rowCount){skipped++;continue;}
+
+      const entry=(await c.query(
+        `INSERT INTO journal_entries(entry_date,description,source_type,source_id,created_by)
+         VALUES(CURRENT_DATE,$1,'fee_charge',$2,$3) RETURNING id`,
+        [fee.fee_name+' - '+fee.term+' '+fee.academic_year,charge.rows[0].id,q.user.id]
+      )).rows[0];
+
+      await c.query(
+        `INSERT INTO journal_lines(journal_entry_id,account_id,student_id,description,debit,credit)
+         VALUES($1,$2,$3,$4,$5,0),($1,$6,$3,$4,0,$5)`,
+        [entry.id,ar.id,student.id,fee.fee_name,fee.amount,income.id]
+      );
+      applied++;
+    }
+    await c.query('COMMIT');
+    s.json({ok:true,applied,skipped,total:students.rowCount});
+  }catch(e){
+    await c.query('ROLLBACK');
+    throw e;
+  }finally{c.release()}
+}));
+
+
+app.get('/api/fee-balances',allow(...accountRoles),wrap(async(q,s)=>{
+  const r=await query(`
+    WITH charges AS (
+      SELECT student_id,SUM(amount) AS total_charged
+      FROM student_fee_charges GROUP BY student_id
+    ), paid AS (
+      SELECT student_id,SUM(amount) AS total_paid
+      FROM payments GROUP BY student_id
+    )
+    SELECT st.id,st.full_name,st.admission_no,st.class_name,st.stream,
+      COALESCE(ob.amount,0) AS opening_balance,
+      COALESCE(ch.total_charged,0) AS total_charged,
+      COALESCE(pa.total_paid,0) AS total_paid,
+      COALESCE(ob.amount,0)+COALESCE(ch.total_charged,0)-COALESCE(pa.total_paid,0) AS balance
+    FROM students st
+    LEFT JOIN student_fee_opening_balances ob ON ob.student_id=st.id
+    LEFT JOIN charges ch ON ch.student_id=st.id
+    LEFT JOIN paid pa ON pa.student_id=st.id
+    ORDER BY st.class_name,st.stream,st.full_name
+  `);
+  const items=r.rows;
+  const total=items.reduce((a,x)=>a+Number(x.balance),0);
+  const groups={};
+  for(const x of items){
+    const key=x.class_name+' / '+x.stream;
+    if(!groups[key])groups[key]={class_name:x.class_name,stream:x.stream,students:0,balance:0};
+    groups[key].students++;
+    groups[key].balance+=Number(x.balance);
+  }
+  s.json({items,summary:{students:items.length,totalBalance:total,
+    totalCharged:items.reduce((a,x)=>a+Number(x.total_charged),0),
+    totalPaid:items.reduce((a,x)=>a+Number(x.total_paid),0)},
+    groups:Object.values(groups)});
+}));
+
+app.get('/api/students/:id/fee-statement',allow(...accountRoles),wrap(async(q,s)=>{
+  const id=Number(q.params.id);
+  const student=await query(
+    'SELECT id,full_name,admission_no,class_name,stream FROM students WHERE id=$1',[id]
+  );
+  if(!student.rowCount)return s.status(404).json({error:'Student not found'});
+  const opening=await query(
+    'SELECT amount,notes,created_at FROM student_fee_opening_balances WHERE student_id=$1',[id]
+  );
+  const charges=await query(
+    `SELECT id,academic_year,term,description,amount,charged_at AS date
+     FROM student_fee_charges WHERE student_id=$1 ORDER BY charged_at,id`,[id]
+  );
+  const payments=await query(
+    `SELECT id,'Payment' AS description,amount,method,reference,paid_at AS date
+     FROM payments WHERE student_id=$1 ORDER BY paid_at,id`,[id]
+  );
+  const ob=Number(opening.rows[0]?.amount||0);
+  const charged=charges.rows.reduce((a,x)=>a+Number(x.amount),0);
+  const paid=payments.rows.reduce((a,x)=>a+Number(x.amount),0);
+  s.json({student:student.rows[0],openingBalance:ob,charges:charges.rows,
+    payments:payments.rows,totalCharged:charged,totalPaid:paid,
+    balance:ob+charged-paid});
+}));
+
+
+app.get('/api/ledger/accounts',allow(...accountRoles),wrap(async(q,s)=>{
+  const r=await query(
+    "SELECT id,code,name,account_type FROM ledger_accounts WHERE is_active=TRUE ORDER BY code"
+  );
+  s.json({items:r.rows});
+}));
+
+app.get('/api/ledger/transactions',allow(...accountRoles),wrap(async(q,s)=>{
+  const r=await query(`
+    SELECT j.id,j.entry_date,j.description,j.reference,j.source_type,
+      a.code,a.name,a.account_type,l.debit,l.credit
+    FROM journal_entries j
+    JOIN journal_lines l ON l.journal_entry_id=j.id
+    JOIN ledger_accounts a ON a.id=l.account_id
+    WHERE j.source_type IN ('other_income','expenditure')
+    ORDER BY j.entry_date DESC,j.id DESC,l.id
+    LIMIT 500
+  `);
+  s.json({items:r.rows});
+}));
+
+app.post('/api/ledger/transactions',allow(...accountRoles),wrap(async(q,s)=>{
+  const b=q.body||{},type=clean(b.type,20),description=clean(b.description,200),
+    reference=clean(b.reference,100),amount=Number(b.amount),accountId=Number(b.accountId);
+  if(!['income','expenditure'].includes(type)||!description||
+     !Number.isFinite(amount)||amount<=0||!Number.isInteger(accountId))
+    return s.status(400).json({error:'Enter a valid transaction type, description, amount and account.'});
+
+  const c=await pool.connect();
+  try{
+    await c.query('BEGIN');
+    const account=await c.query(
+      'SELECT id,account_type FROM ledger_accounts WHERE id=$1 AND is_active=TRUE FOR UPDATE',
+      [accountId]
+    );
+    if(!account.rowCount||account.rows[0].account_type!==(type==='income'?'income':'expense')){
+      await c.query('ROLLBACK');
+      return s.status(400).json({error:'Choose an account matching the transaction type.'});
+    }
+    const cash=await c.query("SELECT id FROM ledger_accounts WHERE code='1000'");
+    if(!cash.rowCount)throw Error('Cash and Bank ledger account is missing');
+
+    const entry=(await c.query(
+      `INSERT INTO journal_entries(entry_date,description,reference,source_type,created_by)
+       VALUES(CURRENT_DATE,$1,$2,$3,$4) RETURNING id`,
+      [description,reference||null,type==='income'?'other_income':'expenditure',q.user.id]
+    )).rows[0];
+
+    if(type==='income'){
+      await c.query(
+        `INSERT INTO journal_lines(journal_entry_id,account_id,description,debit,credit)
+         VALUES($1,$2,$3,$4,0),($1,$5,$3,0,$4)`,
+        [entry.id,cash.rows[0].id,description,amount,accountId]
+      );
+    }else{
+      await c.query(
+        `INSERT INTO journal_lines(journal_entry_id,account_id,description,debit,credit)
+         VALUES($1,$2,$3,$4,0),($1,$5,$3,0,$4)`,
+        [entry.id,accountId,description,amount,cash.rows[0].id]
+      );
+    }
+    await c.query('COMMIT');
+    s.status(201).json({ok:true,id:entry.id});
+  }catch(e){
+    await c.query('ROLLBACK');
+    throw e;
+  }finally{c.release()}
+}));
+
+
+app.get('/api/trial-balance',allow(...accountRoles),wrap(async(q,s)=>{
+  const month=clean(q.query.month,7);
+  if(!/^\d{4}-\d{2}$/.test(month))
+    return s.status(400).json({error:'Select a valid month in YYYY-MM format.'});
+
+  const r=await query(`
+    WITH bounds AS (
+      SELECT $1::date AS month_start,
+        ($1::date+INTERVAL '1 month')::date AS next_month
+    ), totals AS (
+      SELECT l.account_id,
+        SUM(l.debit) FILTER (
+          WHERE j.entry_date>=b.month_start AND j.entry_date<b.next_month
+        ) AS month_debit,
+        SUM(l.credit) FILTER (
+          WHERE j.entry_date>=b.month_start AND j.entry_date<b.next_month
+        ) AS month_credit,
+        SUM(l.debit) AS total_debit,
+        SUM(l.credit) AS total_credit
+      FROM journal_lines l
+      JOIN journal_entries j ON j.id=l.journal_entry_id
+      CROSS JOIN bounds b
+      WHERE j.entry_date<b.next_month
+      GROUP BY l.account_id
+    )
+    SELECT a.id,a.code,a.name,a.account_type,
+      COALESCE(t.month_debit,0) AS month_debit,
+      COALESCE(t.month_credit,0) AS month_credit,
+      COALESCE(t.total_debit,0) AS total_debit,
+      COALESCE(t.total_credit,0) AS total_credit,
+      GREATEST(COALESCE(t.total_debit,0)-COALESCE(t.total_credit,0),0) AS closing_debit,
+      GREATEST(COALESCE(t.total_credit,0)-COALESCE(t.total_debit,0),0) AS closing_credit
+    FROM ledger_accounts a
+    LEFT JOIN totals t ON t.account_id=a.id
+    WHERE a.is_active=TRUE
+    ORDER BY a.code
+  `,[month+'-01']);
+
+  const sum=(key)=>r.rows.reduce((v,x)=>v+Number(x[key]),0);
+  s.json({month,items:r.rows,totals:{
+    monthDebit:sum('month_debit'),monthCredit:sum('month_credit'),
+    closingDebit:sum('closing_debit'),closingCredit:sum('closing_credit')
+  }});
+}));
+
+app.get('/api/payments',allow('super_admin','accounts_officer','bursar'),wrap(async(q,s)=>{
+  s.json({items:(await query(
+    'SELECT p.*,st.full_name AS student_name,st.admission_no FROM payments p JOIN students st ON st.id=p.student_id ORDER BY paid_at DESC'
+  )).rows});
+}));
+
+app.post('/api/payments',allow('super_admin','accounts_officer','bursar'),wrap(async(q,s)=>{
+  const id=Number(q.body.studentId),amt=Number(q.body.amount),method=clean(q.body.method);
+  if(!id||!Number.isFinite(amt)||amt<=0||!method)
+    return s.status(400).json({error:'Invalid payment'});
+  const c=await pool.connect();
+  try{
+    await c.query('BEGIN');
+    const st=await c.query('SELECT id FROM students WHERE id=$1 FOR UPDATE',[id]);
+    if(!st.rowCount){
+      await c.query('ROLLBACK');
+      return s.status(404).json({error:'Student not found'});
+    }
+    const pmt=(await c.query(
+      'INSERT INTO payments(student_id,amount,method,reference,received_by) VALUES($1,$2,$3,$4,$5) RETURNING *',
+      [id,amt,method,clean(q.body.reference),q.user.id]
+    )).rows[0];
+
+    const accounts=(await c.query(
+      "SELECT id,code FROM ledger_accounts WHERE code IN ('1000','1100')"
+    )).rows;
+    const cash=accounts.find(a=>a.code==='1000');
+    const receivable=accounts.find(a=>a.code==='1100');
+    if(!cash||!receivable)throw Error('Required accounting accounts are missing');
+
+    const entry=(await c.query(
+      `INSERT INTO journal_entries(entry_date,description,reference,source_type,source_id,created_by)
+       VALUES(CURRENT_DATE,$1,$2,'student_payment',$3,$4) RETURNING id`,
+      ['Student fee payment: '+id,clean(q.body.reference),pmt.id,q.user.id]
+    )).rows[0];
+
+    await c.query(
+      `INSERT INTO journal_lines(journal_entry_id,account_id,student_id,description,debit,credit)
+       VALUES($1,$2,$3,'Payment received', $4,0),
+             ($1,$5,$3,'Fee balance settled',0,$4)`,
+      [entry.id,cash.id,id,amt,receivable.id]
+    );
+
+    await c.query(
+      'UPDATE students SET fee_balance=GREATEST(0,fee_balance-$1) WHERE id=$2',
+      [amt,id]
+    );
+    await c.query('COMMIT');
+    s.status(201).json(pmt);
+  }catch(e){
+    await c.query('ROLLBACK');
+    throw e;
+  }finally{
+    c.release();
+  }
+}));
+
 app.use((e,q,s,n)=>{console.error(e);if(e.code==='23505')return s.status(409).json({error:'A record with this unique value already exists'});s.status(500).json({error:process.env.NODE_ENV==='production'?'Server error':e.message})});
 const server=app.listen(Number(process.env.PORT||4000),()=>console.log('Nyakiambi API running'));process.on('SIGTERM',()=>server.close(async()=>{await pool.end();process.exit(0)}));
