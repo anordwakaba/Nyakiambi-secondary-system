@@ -107,3 +107,14 @@
 .ai-chat form input{flex:1;min-width:0}
 .ai-chat form button{padding:10px 16px}
 @media(max-width:520px){.ai-fab{right:16px;bottom:16px}.ai-chat{right:8px;bottom:72px;width:calc(100vw - 16px)}}
+
+.sidebar{
+  height:100dvh;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  scrollbar-width:thin;
+  scrollbar-color:#527565 #102f26;
+}
+.sidebar nav{flex:0 0 auto}
+.sidebar nav button{flex-shrink:0}
+.sidebar .user{flex-shrink:0}
