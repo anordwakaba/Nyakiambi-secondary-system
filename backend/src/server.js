@@ -1,5 +1,8 @@
 import'dotenv/config';import OpenAI from'openai';import express from'express';import cors from'cors';import helmet from'helmet';import crypto from'node:crypto';import{query,pool}from'./db.js';import{authenticate,allow,leadership,ROLES,hashPassword,verifyPassword,signToken}from'./auth.js';
-const openai=process.env.OPENAI_API_KEY?new OpenAI({apiKey:process.env.OPENAI_API_KEY}):null;const app=express();app.use(helmet());app.use(cors({origin:(process.env.FRONTEND_ORIGIN||'http://localhost:5173').split(',').map(s=>s.trim())}));app.use(express.json({limit:'1mb'}));
+const openai=process.env.GROQ_API_KEY?new OpenAI({
+  apiKey:process.env.GROQ_API_KEY,
+  baseURL:'https://api.groq.com/openai/v1'
+}):null;const app=express();app.use(helmet());app.use(cors({origin:(process.env.FRONTEND_ORIGIN||'http://localhost:5173').split(',').map(s=>s.trim())}));app.use(express.json({limit:'1mb'}));
 const wrap=f=>(req,res,next)=>Promise.resolve(f(req,res,next)).catch(next),clean=(v,n=200)=>typeof v==='string'?v.trim().slice(0,n):'',C=['Form 4','Grade 11','Grade 10'],S=['North','South'];
 const subjects={'8-4-4':['Mathematics','English','Kiswahili','Biology','Chemistry','Physics','History','Geography','CRE','Business Studies','Agriculture','Computer Studies'],'CBC':['Mathematics','English','Kiswahili','Integrated Science','Social Studies','Pre-Technical Studies','Agriculture','Creative Arts','Religious Education','Life Skills']};
 app.get('/health',(q,s)=>s.json({ok:true}));app.post('/api/auth/login',wrap(async(req,res)=>{const email=clean(req.body.email,254).toLowerCase(),r=await query('SELECT * FROM staff WHERE email=$1',[email]),u=r.rows[0];if(!u||!u.is_active||!await verifyPassword(String(req.body.password||''),u.password_hash))return res.status(401).json({error:'Email or password is incorrect.'});res.json({token:signToken(u),user:{id:u.id,email:u.email,fullName:u.full_name,role:u.role}})}));
@@ -65,7 +68,7 @@ app.post('/api/ai/chat',wrap(async(q,s)=>{
       ).map(m=>({role:m.role,content:m.text.slice(0,1200)}))
     : [];
   const response=await openai.responses.create({
-    model:process.env.OPENAI_MODEL||'gpt-4.1-mini',
+    model:process.env.GROQ_MODEL||'openai/gpt-oss-20b',
     instructions:`You are Nyakiambi Secondary School's read-only AI assistant.
 The signed-in staff role is ${role}. Answer clearly and briefly using only the supplied school data.
 Never invent figures or claim to have changed records. If data is missing, say so.
