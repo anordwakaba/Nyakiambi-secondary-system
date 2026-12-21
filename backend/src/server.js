@@ -86,7 +86,15 @@ Explain that marks awaiting approval are not published results.`,
   s.json({reply:response.output_text||'I could not prepare a response. Please try again.'});
 }));
 
-app.get('/api/students',wrap(async(q,s)=>s.json({items:(await query('SELECT * FROM students ORDER BY class_name,stream,full_name')).rows})));
+app.get('/api/students',wrap(async(q,s)=>s.json({items:(await query(`
+  SELECT st.*,
+    COALESCE(ob.amount,0)+COALESCE(ch.total_charged,0)-COALESCE(pa.total_paid,0) AS fee_balance
+  FROM students st
+  LEFT JOIN student_fee_opening_balances ob ON ob.student_id=st.id
+  LEFT JOIN (SELECT student_id,SUM(amount) AS total_charged FROM student_fee_charges GROUP BY student_id) ch ON ch.student_id=st.id
+  LEFT JOIN (SELECT student_id,SUM(amount) AS total_paid FROM payments GROUP BY student_id) pa ON pa.student_id=st.id
+  ORDER BY st.class_name,st.stream,st.full_name
+`)).rows})));
 app.post('/api/students',allow('super_admin','principal','deputy_principal'),wrap(async(q,s)=>{
   const b=q.body||{},v=[
     clean(b.name),clean(b.admission,40).toUpperCase(),
