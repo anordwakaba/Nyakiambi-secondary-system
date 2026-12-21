@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<rect width="512" height="512" rx="100" fill="#102f26"/>
+<path d="M90 205 256 125 422 205 256 285Z" fill="#d4af37"/>
+<path d="M155 250v95q101 75 202 0v-95l-101 49Z" fill="#fff"/>
+<path d="M400 215v105" stroke="#d4af37" stroke-width="16" stroke-linecap="round"/>
+<circle cx="400" cy="340" r="18" fill="#d4af37"/>
+<text x="256" y="435" font-family="Arial,sans-serif" font-size="76" font-weight="bold" text-anchor="middle" fill="#fff">NS</text>
+</svg>
